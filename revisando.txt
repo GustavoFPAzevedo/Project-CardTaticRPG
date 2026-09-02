@@ -1,0 +1,7 @@
+preciso fazer o colisor entre o mapa e as cartas da mão, 
+pra quando soltar a carta na célula ajustar e pedir confirmação da posição, 
+se negar a carta volta pra mão
+
+será possível também só clicar na carta e ela vai ficar selecionada, 
+então é só clicar na posição do mapa e vai pedir a confirmação de posição,
+se negar a carta vai pra mão
