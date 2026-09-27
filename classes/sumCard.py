@@ -10,5 +10,6 @@ class summonCard(genericCard):
     w (int): altura
     Métodos:
     """
-    def __init__(self, hp, x, y, l, w):
+    def __init__(self, hp, x, y, l, w, atk, mov):
         super().__init__(hp, x, y, l, w)
+        self.mov = mov

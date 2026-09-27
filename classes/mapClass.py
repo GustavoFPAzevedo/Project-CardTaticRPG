@@ -5,8 +5,8 @@ class map():
             0 indica terreno normal
             1 indica obstáculo
             2 indica terreno difícil
-            Ex: [0, 0, 1]
-                [0, 0, 0]
+            Ex: [0, 2, 1]
+                [0, 2, 2]
                 [0, 0, 0]
     Métodos:
     """
