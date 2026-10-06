@@ -10,12 +10,18 @@ class entidades:
         tamanho: tuple[int, int],
         sprite: pygame.Surface | None = None,
     ) -> None:
+        from classes.compGrafica import compGrafica
+
         self.x = x
         self.y = y
         self.tamanho = tamanho
         self.selecionado = False
         self.mouse_em_cima = False
         self.sprite = sprite
+        self.componente_grafico = compGrafica()
+
+    def desenhar(self, tela: pygame.Surface) -> None:
+        self.componente_grafico.desenhar_entidade(tela, self)
 
     def verificar_selecionado(self) -> bool:
         self.verificar_mouse_em_cima()

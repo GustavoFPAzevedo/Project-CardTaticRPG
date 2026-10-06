@@ -5,6 +5,7 @@ pygame.init()
 
 
 screen = pygame.display.set_mode((800, 600))
+clock = pygame.time.Clock()
 draw_interval = 1 / 60
 
 
@@ -39,6 +40,8 @@ while running:
     if current_time >= next_draw_time:
         draw()
         next_draw_time = current_time + draw_interval
+
+    clock.tick(60)
 
 pygame.quit()
     
