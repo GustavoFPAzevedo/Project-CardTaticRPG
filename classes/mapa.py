@@ -1,14 +1,18 @@
-class map():
-    """Mapa do jogo
-    Atributos:
-        map (matriz): uma matriz de valores int
-            0 indica terreno normal
-            1 indica obstáculo
-            2 indica terreno difícil
-            Ex: [0, 2, 1]
-                [0, 2, 2]
-                [0, 0, 0]
-    Métodos:
-    """
-    def __init__(self, map):
-        self.map = map
+import pygame
+
+from classes.entidades import entidades
+
+
+class mapa(entidades):
+    def __init__(
+        self,
+        x: int,
+        y: int,
+        tamanho: tuple[int, int],
+        grid_atributos: list[str],
+        grid_cartas: list[str],
+        sprite: pygame.Surface | None = None,
+    ) -> None:
+        super().__init__(x, y, tamanho, sprite)
+        self.grid_atributos = grid_atributos
+        self.grid_cartas = grid_cartas

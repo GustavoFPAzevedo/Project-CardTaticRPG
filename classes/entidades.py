@@ -26,6 +26,3 @@ class entidades:
         retangulo = pygame.Rect(self.x, self.y, *self.tamanho)
         self.mouse_em_cima = retangulo.collidepoint(pygame.mouse.get_pos())
         return self.mouse_em_cima
-
-    def __del__(self) -> None:
-        pass
