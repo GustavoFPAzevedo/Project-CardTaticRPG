@@ -1,16 +1,18 @@
 import pygame
 
-from classes.entidades import entidades
+from src.entidades import entidades
 
 
-class feitico(entidades):
+class mapa(entidades):
     def __init__(
         self,
         x: int,
         y: int,
         tamanho: tuple[int, int],
-        efeito: str,
+        grid_atributos: list[str],
+        grid_cartas: list[str],
         sprite: pygame.Surface | None = None,
     ) -> None:
         super().__init__(x, y, tamanho, sprite)
-        self.efeito = efeito
+        self.grid_atributos = grid_atributos
+        self.grid_cartas = grid_cartas

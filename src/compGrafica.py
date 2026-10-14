@@ -1,6 +1,6 @@
 import pygame
 
-from classes.entidades import entidades
+from src.entidades import entidades
 
 
 class compGrafica:

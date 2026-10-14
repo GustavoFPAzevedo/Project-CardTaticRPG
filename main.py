@@ -1,47 +1,42 @@
-import time
 import pygame
 
-pygame.init()
+from src.interface import interface
 
 
-screen = pygame.display.set_mode((800, 600))
-clock = pygame.time.Clock()
-draw_interval = 1 / 60
-
-
-def handle_input():
-    running = True
+def handle_input(interface_jogo: interface) -> bool:
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
-            running = False
-    return running
+            return False
+        if event.type == pygame.VIDEORESIZE:
+            tamanho = (event.w, event.h)
+            pygame.display.set_mode(tamanho, pygame.RESIZABLE)
+            interface_jogo.atualizar_tamanho(tamanho)
+        if event.type == pygame.KEYDOWN:
+            interface_jogo.processar_tecla(event.key)
+    return True
 
 
-def update():
-    pass
+def main() -> None:
+    pygame.init()
+    pygame.display.set_caption("Ars Tactica")
+    screen = pygame.display.set_mode((1366, 768), pygame.RESIZABLE)
+    clock = pygame.time.Clock()
+    interface_jogo = interface()
+    running = True
+
+    while running:
+        running = handle_input(interface_jogo)
+        if running:
+            tela_atual = pygame.display.get_surface()
+            if tela_atual is None:
+                raise RuntimeError("A janela do jogo não possui uma superfície ativa.")
+            screen = tela_atual
+            interface_jogo.desenhar(screen)
+            pygame.display.flip()
+            clock.tick(60)
+
+    pygame.quit()
 
 
-def draw():
-    screen.fill((0, 0, 0))
-    pygame.display.flip()
-
-
-running = True
-next_draw_time = time.perf_counter()
-
-while running:
-    running = handle_input()
-    if not running:
-        break
-
-    update()
-
-    current_time = time.perf_counter()
-    if current_time >= next_draw_time:
-        draw()
-        next_draw_time = current_time + draw_interval
-
-    clock.tick(60)
-
-pygame.quit()
-    
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pygame
+
+from src.entidades import entidades
+
+if TYPE_CHECKING:
+    from src.interface import baralho, celula_mapa, contador_energias, mao, mapa
+
+
+class ComponenteTexto:
+    def __init__(self) -> None:
+        self.fonte = pygame.font.Font(None, 24)
+        self.fonte_pequena = pygame.font.Font(None, 18)
+
+    def atualizar_escala(self, largura: int, altura: int) -> None:
+        escala = min(largura / 1366, altura / 768)
+        self.fonte = pygame.font.Font(None, max(12, round(24 * escala)))
+        self.fonte_pequena = pygame.font.Font(None, max(10, round(18 * escala)))
+
+    def desenhar(
+        self,
+        tela: pygame.Surface,
+        texto: str,
+        x: float,
+        y: float,
+        pequeno: bool = False,
+    ) -> None:
+        fonte = self.fonte_pequena if pequeno else self.fonte
+        superficie_texto = fonte.render(texto, True, (235, 237, 242))
+        tela.blit(superficie_texto, (round(x), round(y)))
+
+
+class ComponenteMaos:
+    def __init__(self, texto: ComponenteTexto) -> None:
+        self.texto = texto
+
+    def desenhar_oponente(
+        self,
+        tela: pygame.Surface,
+        mao: mao,
+        largura_tela: int,
+    ) -> None:
+        mao.selecionado = False
+        mao.componente_grafico.desenhar_entidade(tela, mao)
+        self.texto.desenhar(
+            tela,
+            "Mão do oponente",
+            mao.x + mao.tamanho[0] * 0.36,
+            mao.y + mao.tamanho[1] * 0.08,
+        )
+        raio = max(1, round(largura_tela * 0.003))
+        borda = max(1, round(largura_tela * 0.0015))
+        for carta in mao.cartas:
+            retangulo = pygame.Rect(carta.x, carta.y, *carta.tamanho)
+            pygame.draw.rect(tela, (110, 68, 76), retangulo, border_radius=raio)
+            pygame.draw.rect(
+                tela,
+                (185, 137, 137),
+                retangulo,
+                borda,
+                border_radius=raio,
+            )
+
+    def desenhar_jogador(
+        self,
+        tela: pygame.Surface,
+        mao: mao,
+        largura_tela: int,
+    ) -> None:
+        mao.componente_grafico.desenhar_entidade(tela, mao)
+        self.texto.desenhar(
+            tela,
+            "Sua mão",
+            mao.x + largura_tela * 0.015,
+            mao.y + mao.tamanho[1] * 0.04,
+        )
+        raio = max(1, round(largura_tela * 0.004))
+        borda = max(1, round(largura_tela * 0.0015))
+        borda_selecao = max(2, round(largura_tela * 0.003))
+
+        for indice, carta in enumerate(mao.cartas):
+            retangulo = pygame.Rect(carta.x, carta.y, *carta.tamanho)
+            pygame.draw.rect(
+                tela,
+                (80, 91, 121),
+                retangulo,
+                border_radius=raio,
+            )
+            pygame.draw.rect(
+                tela,
+                (170, 181, 207),
+                retangulo,
+                borda,
+                border_radius=raio,
+            )
+            self.texto.desenhar(
+                tela,
+                f"Carta {indice + 1}",
+                carta.x + carta.tamanho[0] * 0.08,
+                carta.y + carta.tamanho[1] * 0.40,
+                True,
+            )
+            if carta.selecionado:
+                pygame.draw.rect(
+                    tela,
+                    (255, 255, 0),
+                    retangulo,
+                    borda_selecao,
+                    border_radius=raio,
+                )
+
+
+class ComponenteRecursos:
+    def __init__(self, texto: ComponenteTexto) -> None:
+        self.texto = texto
+
+    def desenhar_energias(
+        self,
+        tela: pygame.Surface,
+        contadores: tuple[tuple[contador_energias, str], ...],
+        tamanho_tela: tuple[int, int],
+    ) -> None:
+        largura_tela, altura_tela = tamanho_tela
+        margem = round(largura_tela * 0.008)
+        escala = min(largura_tela / 1366, altura_tela / 768)
+        diametro = max(1, round(20 * escala))
+        espaco = max(1, round(6 * escala))
+        for contador, titulo in contadores:
+            contador.selecionado = False
+            contador.componente_grafico.desenhar_entidade(tela, contador)
+            self.texto.desenhar(
+                tela,
+                titulo,
+                contador.x + margem,
+                contador.y + margem,
+            )
+            quantidade_bolas = 6
+            largura_bolas = quantidade_bolas * diametro + (quantidade_bolas - 1) * espaco
+            inicio_x = round(
+                contador.x + (contador.tamanho[0] - largura_bolas) / 2
+            )
+            y = round(contador.y + contador.tamanho[1] * 0.58 - diametro / 2)
+            energia_atual = max(0, min(contador.energia_atual, quantidade_bolas))
+            for indice in range(quantidade_bolas):
+                retangulo = pygame.Rect(
+                    inicio_x + indice * (diametro + espaco),
+                    y,
+                    diametro,
+                    diametro,
+                )
+                preenchida = indice < energia_atual
+                cor_preenchimento = (235, 210, 115) if preenchida else (35, 39, 47)
+                pygame.draw.ellipse(
+                    tela,
+                    cor_preenchimento,
+                    retangulo,
+                )
+                pygame.draw.ellipse(
+                    tela,
+                    (145, 153, 165),
+                    retangulo,
+                    max(1, round(2 * escala)),
+                )
+
+    def desenhar_baralho(
+        self,
+        tela: pygame.Surface,
+        baralho: baralho,
+    ) -> None:
+        baralho.componente_grafico.desenhar_entidade(tela, baralho)
+        self.texto.desenhar(
+            tela,
+            "Deck",
+            baralho.x + baralho.tamanho[0] * 0.18,
+            baralho.y + baralho.tamanho[1] * 0.12,
+        )
+        self.texto.desenhar(
+            tela,
+            str(baralho.quantidade_cartas),
+            baralho.x + baralho.tamanho[0] * 0.42,
+            baralho.y + baralho.tamanho[1] * 0.57,
+        )
+
+
+class ComponenteMapa:
+    def __init__(self, texto: ComponenteTexto) -> None:
+        self.texto = texto
+
+    def desenhar(
+        self,
+        tela: pygame.Surface,
+        mapa: mapa,
+        colunas: int,
+        linhas: int,
+        tamanho_tela: tuple[int, int],
+        celula_selecionada: celula_mapa | None = None,
+    ) -> None:
+        pygame.draw.rect(
+            tela,
+            (39, 58, 48),
+            pygame.Rect(mapa.x, mapa.y, *mapa.tamanho),
+        )
+        largura_celula = mapa.tamanho[0] // colunas
+        altura_celula = mapa.tamanho[1] // linhas
+        borda = max(1, round(tamanho_tela[0] * 0.001))
+        margem = round(tamanho_tela[0] * 0.004)
+
+        for linha in range(linhas):
+            for coluna in range(colunas):
+                x = mapa.x + coluna * largura_celula
+                y = mapa.y + linha * altura_celula
+                retangulo = pygame.Rect(x, y, largura_celula, altura_celula)
+                pygame.draw.rect(tela, (85, 111, 85), retangulo, borda)
+                self.texto.desenhar(
+                    tela,
+                    f"{coluna + 1},{linha + 1}",
+                    x + margem,
+                    y + margem,
+                    True,
+                )
+                if (
+                    celula_selecionada is not None
+                    and celula_selecionada.linha == linha
+                    and celula_selecionada.coluna == coluna
+                ):
+                    pygame.draw.rect(
+                        tela,
+                        (255, 255, 0),
+                        retangulo,
+                        max(2, round(tamanho_tela[0] * 0.003)),
+                    )
+
+        mapa.componente_grafico.desenhar_entidade(tela, mapa)
+        self.texto.desenhar(
+            tela,
+            "Mapa",
+            mapa.x + mapa.tamanho[0] * 0.47,
+            mapa.y - tamanho_tela[1] * 0.045,
+        )
+
+
+class ComponenteBrilho:
+    def __init__(self, duracao_ms: int = 450) -> None:
+        self.duracao_ms = duracao_ms
+        self.inicio_ms: int | None = None
+
+    def ativar(self) -> None:
+        self.inicio_ms = pygame.time.get_ticks()
+
+    def desenhar(
+        self,
+        tela: pygame.Surface,
+        item: entidades,
+        tamanho_tela: tuple[int, int],
+    ) -> None:
+        if self.inicio_ms is None:
+            return
+
+        decorrido = pygame.time.get_ticks() - self.inicio_ms
+        restante = 1 - decorrido / self.duracao_ms
+        if restante <= 0:
+            self.inicio_ms = None
+            return
+
+        intensidade = round(255 * restante)
+        largura_borda = max(2, round(min(tamanho_tela) * 0.006))
+        expansao = largura_borda * 2
+        brilho = pygame.Surface(
+            (item.tamanho[0] + expansao * 2, item.tamanho[1] + expansao * 2),
+            pygame.SRCALPHA,
+        )
+
+        for camada in range(3, 0, -1):
+            margem = expansao - camada * largura_borda // 2
+            retangulo = pygame.Rect(
+                margem,
+                margem,
+                item.tamanho[0] + (expansao - margem) * 2,
+                item.tamanho[1] + (expansao - margem) * 2,
+            )
+            alpha = max(1, round(intensidade / (camada + 1)))
+            pygame.draw.rect(
+                brilho,
+                (255, 20, 20, alpha),
+                retangulo,
+                width=largura_borda,
+                border_radius=max(1, largura_borda),
+            )
+
+        tela.blit(brilho, (item.x - expansao, item.y - expansao))
