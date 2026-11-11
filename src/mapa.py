@@ -10,7 +10,7 @@ class mapa(entidades):
         y: int,
         tamanho: tuple[int, int],
         grid_atributos: list[str],
-        grid_cartas: list[str],
+        grid_cartas: list[str | entidades],
         sprite: pygame.Surface | None = None,
     ) -> None:
         super().__init__(x, y, tamanho, sprite)

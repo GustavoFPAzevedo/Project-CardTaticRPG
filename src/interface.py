@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Protocol
-
 import pygame
 
 from src.componentes_interface import (
@@ -11,122 +9,22 @@ from src.componentes_interface import (
     ComponenteRecursos,
     ComponenteTexto,
 )
+from src.baralhos_criaturas import criar_baralho_criaturas
+from src.elementos_interface import (
+    baralho,
+    celula_mapa,
+    contador_energias,
+    mao,
+    mapa,
+)
+from src.estados_interface import (
+    EstadoInterface,
+    EstadoPartida,
+    EstadoPosicionamento,
+    EstadoPosicionamentoInvocacao,
+)
 from src.entidades import entidades
-
-
-class mao(entidades):
-    def __init__(
-        self,
-        x: int,
-        y: int,
-        tamanho: tuple[int, int],
-        cartas: list[entidades] | None = None,
-        sprite: pygame.Surface | None = None,
-    ) -> None:
-        super().__init__(x, y, tamanho, sprite)
-        self.cartas = cartas if cartas is not None else []
-
-    def desenhar(self, tela: pygame.Surface) -> None:
-        self.componente_grafico.desenhar_entidade(tela, self)
-
-
-class baralho(entidades):
-    def __init__(
-        self,
-        x: int,
-        y: int,
-        tamanho: tuple[int, int],
-        cartas: list[entidades] | None = None,
-        sprite: pygame.Surface | None = None,
-    ) -> None:
-        super().__init__(x, y, tamanho, sprite)
-        self.cartas = cartas if cartas is not None else []
-
-    def desenhar(self, tela: pygame.Surface) -> None:
-        self.componente_grafico.desenhar_entidade(tela, self)
-
-
-class contador_energias(entidades):
-    def __init__(
-        self,
-        x: int,
-        y: int,
-        tamanho: tuple[int, int],
-        energia_atual: int = 0,
-        energia_maxima: int = 6,
-        sprite: pygame.Surface | None = None,
-    ) -> None:
-        super().__init__(x, y, tamanho, sprite)
-        self.energia_atual = energia_atual
-        self.energia_maxima = energia_maxima
-
-    def desenhar(self, tela: pygame.Surface) -> None:
-        self.componente_grafico.desenhar_entidade(tela, self)
-
-
-class mapa(entidades):
-    def __init__(
-        self,
-        x: int,
-        y: int,
-        tamanho: tuple[int, int],
-        grid_atributos: list[str],
-        grid_cartas: list[str],
-        sprite: pygame.Surface | None = None,
-    ) -> None:
-        super().__init__(x, y, tamanho, sprite)
-        self.grid_atributos = grid_atributos
-        self.grid_cartas = grid_cartas
-
-    def desenhar(self, tela: pygame.Surface) -> None:
-        self.componente_grafico.desenhar_entidade(tela, self)
-
-
-class celula_mapa(entidades):
-    def __init__(self, linha: int, coluna: int) -> None:
-        super().__init__(0, 0, (0, 0))
-        self.linha = linha
-        self.coluna = coluna
-
-
-class EstadoInterface(Protocol):
-    def processar_tecla(self, jogo: interface, tecla: int) -> None: ...
-
-
-class EstadoPosicionamento:
-    def processar_tecla(self, jogo: interface, tecla: int) -> None:
-        if not isinstance(jogo.selecao_atual, celula_mapa):
-            return
-        if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            celula = jogo.selecao_atual
-            if jogo._celula_valida(celula.linha, celula.coluna):
-                jogo.posicao_feiticeira = celula
-                jogo.estado_atual = jogo.estado_partida
-            return
-
-        direcoes = {
-            pygame.K_w: (0, -1),
-            pygame.K_a: (-1, 0),
-            pygame.K_s: (0, 1),
-            pygame.K_d: (1, 0),
-        }
-        direcao = direcoes.get(tecla)
-        if direcao is None:
-            return
-
-        dx, dy = direcao
-        linha = jogo.selecao_atual.linha + dy
-        coluna = jogo.selecao_atual.coluna + dx
-        if not jogo._celula_valida(linha, coluna):
-            return
-
-        indice = linha * jogo.colunas_mapa + coluna
-        jogo._selecionar(jogo.celulas_mapa[indice])
-
-
-class EstadoPartida:
-    def processar_tecla(self, jogo: interface, tecla: int) -> None:
-        jogo._processar_tecla_partida(tecla)
+from src.invocação import invocação
 
 
 class interface:
@@ -156,10 +54,10 @@ class interface:
         self.componente_brilho = ComponenteBrilho()
         self.tamanho_tela = (0, 0)
 
-        self.mao_oponente = mao(0, 0, (0, 0), self._criar_cartas(5))
-        self.baralho_jogador = baralho(0, 0, (0, 0))
-        self.baralho_jogador.quantidade_cartas = 28
-        self.mao_jogador = mao(0, 0, (0, 0), self._criar_cartas(6))
+        self.mao_oponente = mao(0, 0, (0, 0))
+        self.baralho_oponente: baralho = criar_baralho_criaturas()
+        self.baralho_jogador: baralho = criar_baralho_criaturas()
+        self.mao_jogador = mao(0, 0, (0, 0))
         self.energia_oponente = contador_energias(0, 0, (0, 0))
         self.energia_jogador = contador_energias(0, 0, (0, 0))
         self.energia_jogador.energia_atual = 2
@@ -200,15 +98,6 @@ class interface:
         superficie = pygame.Surface(tamanho)
         superficie.fill(cor)
         return superficie
-
-    @staticmethod
-    def _criar_cartas(
-        quantidade: int,
-    ) -> list[entidades]:
-        return [
-            entidades(0, 0, (0, 0))
-            for _ in range(quantidade)
-        ]
 
     def atualizar_tamanho(self, tamanho_tela: tuple[int, int]) -> None:
         largura, altura = tamanho_tela
@@ -367,10 +256,93 @@ class interface:
             and not self.mapa_jogo.grid_cartas[indice]
         )
 
+    def _celula_valida_invocacao(self, linha: int, coluna: int) -> bool:
+        feiticeira = self.posicao_feiticeira
+        if feiticeira is None or not (
+            0 <= linha < self.linhas_mapa
+            and 0 <= coluna < self.colunas_mapa
+            and abs(linha - feiticeira.linha) <= 1
+            and abs(coluna - feiticeira.coluna) <= 1
+            and (linha, coluna) != (feiticeira.linha, feiticeira.coluna)
+        ):
+            return False
+
+        indice = linha * self.colunas_mapa + coluna
+        return (
+            self.mapa_jogo.grid_atributos[indice] == "campo"
+            and not self.mapa_jogo.grid_cartas[indice]
+        )
+
+    def _iniciar_posicionamento_invocacao(self, carta: invocação) -> None:
+        self.estado_atual = EstadoPosicionamentoInvocacao(carta)
+        feiticeira = self.posicao_feiticeira
+        if feiticeira is None:
+            return
+
+        candidatas = [
+            celula
+            for celula in self.celulas_mapa
+            if max(
+                abs(celula.linha - feiticeira.linha),
+                abs(celula.coluna - feiticeira.coluna),
+            )
+            == 1
+        ]
+        celula_inicial = next(
+            (
+                celula
+                for celula in candidatas
+                if self._celula_valida_invocacao(celula.linha, celula.coluna)
+            ),
+            None,
+        )
+        if celula_inicial is None and candidatas:
+            celula_inicial = candidatas[0]
+        if celula_inicial is not None:
+            self._selecionar(celula_inicial)
+
+    def _remover_carta_da_mao(self, carta: entidades, mao_alvo: mao) -> None:
+        if mao_alvo is self.mao_jogador:
+            if carta not in self.itens_selecionaveis:
+                raise ValueError("A carta da mão do jogador não é selecionável.")
+            mao_alvo.cartas.remove(carta)
+            self.itens_selecionaveis.remove(carta)
+            self._posicionar_cartas_jogador()
+            return
+
+        if mao_alvo is self.mao_oponente:
+            mao_alvo.cartas.remove(carta)
+            self._posicionar_cartas(mao_alvo, 0.42, 0.52)
+            return
+
+        raise ValueError("A mão informada não pertence a esta partida.")
+
+    def _confirmar_posicionamento_invocacao(
+        self,
+        carta: invocação,
+        celula: celula_mapa,
+    ) -> None:
+        if (
+            carta not in self.mao_jogador.cartas
+            or not self._celula_valida_invocacao(celula.linha, celula.coluna)
+        ):
+            return
+
+        indice = celula.linha * self.colunas_mapa + celula.coluna
+        self.mapa_jogo.grid_cartas[indice] = carta
+        self._remover_carta_da_mao(carta, self.mao_jogador)
+        self.estado_atual = self.estado_partida
+        self._selecionar(celula)
+
     def _processar_tecla_partida(self, tecla: int) -> None:
         if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self.componente_brilho.ativar()
-            if self.selecao_atual is self.baralho_jogador:
+            if (
+                isinstance(self.selecao_atual, invocação)
+                and self.selecao_atual in self.mao_jogador.cartas
+            ):
+                self._iniciar_posicionamento_invocacao(self.selecao_atual)
+            elif self.selecao_atual is self.baralho_jogador:
                 self.sacar_carta()
             return
 
@@ -425,24 +397,46 @@ class interface:
         self.selecao_atual = destino
         self.selecao_atual.selecionado = True
 
+    def _distribuir_maos_iniciais(self) -> None:
+        for _ in range(4):
+            carta_jogador = self.baralho_jogador.comprar_carta(self.mao_jogador)
+            self.baralho_oponente.comprar_carta(self.mao_oponente)
+            if carta_jogador is not None:
+                self.itens_selecionaveis.insert(-1, carta_jogador)
+
+        self._posicionar_cartas(self.mao_oponente, 0.42, 0.52)
+        self._posicionar_cartas_jogador()
+
     def sacar_carta(self) -> None:
         if len(self.mao_jogador.cartas) >= self.limite_cartas_mao:
-            return
-        if self.baralho_jogador.quantidade_cartas <= 0:
             return
         if self.energia_jogador.energia_atual <= 0:
             return
 
-        carta = entidades(0, 0, (0, 0))
-        self.mao_jogador.cartas.append(carta)
+        carta = self.baralho_jogador.comprar_carta(self.mao_jogador)
+        if carta is None:
+            return
+
         self.itens_selecionaveis.insert(-1, carta)
-        self.baralho_jogador.quantidade_cartas -= 1
         self.energia_jogador.energia_atual -= 1
         self._posicionar_cartas_jogador()
 
     def desenhar(self, tela: pygame.Surface) -> None:
         self.atualizar_tamanho(tela.get_size())
         tela.fill((24, 27, 35))
+        celulas_validas: set[tuple[int, int]] | None = None
+        if isinstance(self.estado_atual, EstadoPosicionamento):
+            celulas_validas = {
+                (celula.linha, celula.coluna)
+                for celula in self.celulas_mapa
+                if self._celula_valida(celula.linha, celula.coluna)
+            }
+        elif isinstance(self.estado_atual, EstadoPosicionamentoInvocacao):
+            celulas_validas = {
+                (celula.linha, celula.coluna)
+                for celula in self.celulas_mapa
+                if self._celula_valida_invocacao(celula.linha, celula.coluna)
+            }
         self.componente_maos.desenhar(
             tela,
             self.mao_oponente,
@@ -467,6 +461,7 @@ class interface:
             self.tamanho_tela,
             self.selecao_atual if isinstance(self.selecao_atual, celula_mapa) else None,
             self.posicao_feiticeira,
+            celulas_validas,
         )
         self.componente_recursos.desenhar_baralho(tela, self.baralho_jogador)
         self.componente_maos.desenhar(

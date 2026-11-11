@@ -5,9 +5,16 @@ from typing import TYPE_CHECKING
 import pygame
 
 from src.entidades import entidades
+from src.invocação import invocação
 
 if TYPE_CHECKING:
-    from src.interface import baralho, celula_mapa, contador_energias, mao, mapa
+    from src.elementos_interface import (
+        baralho,
+        celula_mapa,
+        contador_energias,
+        mao,
+        mapa,
+    )
 
 
 class ComponenteTexto:
@@ -75,13 +82,25 @@ class ComponenteMaos:
                     borda,
                     border_radius=raio,
                 )
-                self.texto.desenhar(
-                    tela,
-                    f"Carta {indice + 1}",
-                    carta.x + carta.tamanho[0] * 0.08,
-                    carta.y + carta.tamanho[1] * 0.40,
-                    True,
-                )
+                if isinstance(carta, invocação):
+                    dados_carta = (
+                        carta.nomeDaCarta,
+                        f"HP {carta.hp}",
+                        f"Ataque {carta.ataque}",
+                        f"Defesa {carta.defesa}",
+                        f"Movimento {carta.movimento}",
+                    )
+                else:
+                    dados_carta = (f"Carta {indice + 1}",)
+
+                for linha, texto_carta in enumerate(dados_carta):
+                    self.texto.desenhar(
+                        tela,
+                        texto_carta,
+                        carta.x + carta.tamanho[0] * 0.08,
+                        carta.y + carta.tamanho[1] * (0.08 + linha * 0.18),
+                        True,
+                    )
                 if carta.selecionado:
                     pygame.draw.rect(
                         tela,
@@ -191,6 +210,7 @@ class ComponenteMapa:
         tamanho_tela: tuple[int, int],
         celula_selecionada: celula_mapa | None = None,
         celula_feiticeira: celula_mapa | None = None,
+        celulas_validas: set[tuple[int, int]] | None = None,
     ) -> None:
         pygame.draw.rect(
             tela,
@@ -207,6 +227,8 @@ class ComponenteMapa:
                 x = mapa.x + coluna * largura_celula
                 y = mapa.y + linha * altura_celula
                 retangulo = pygame.Rect(x, y, largura_celula, altura_celula)
+                if celulas_validas is not None and (linha, coluna) in celulas_validas:
+                    pygame.draw.rect(tela, (113, 145, 105), retangulo)
                 pygame.draw.rect(tela, (85, 111, 85), retangulo, borda)
                 self.texto.desenhar(
                     tela,
@@ -215,6 +237,23 @@ class ComponenteMapa:
                     y + margem,
                     True,
                 )
+                carta = mapa.grid_cartas[linha * colunas + coluna]
+                if isinstance(carta, invocação):
+                    dados_carta = (
+                        carta.nomeDaCarta,
+                        f"HP {carta.hp}",
+                        f"Ataque {carta.ataque}",
+                        f"Defesa {carta.defesa}",
+                        f"Movimento {carta.movimento}",
+                    )
+                    for indice, dado in enumerate(dados_carta):
+                        self.texto.desenhar(
+                            tela,
+                            dado,
+                            x + margem,
+                            y + altura_celula * (0.2 + indice * 0.14),
+                            True,
+                        )
                 if (
                     celula_selecionada is not None
                     and celula_selecionada.linha == linha
