@@ -22,3 +22,7 @@ Um aciona ou lê a outra direto, ou por um terceiro?
 Algo parece entidade mas não se atualiza por si só?
 
 Duas coisas repetem o mesmo comportamento?
+
+Duvidas pros professores:
+    Como dividir os arquivos do jogo? uma classe por arquivo? um grupo por arquivo?
+    

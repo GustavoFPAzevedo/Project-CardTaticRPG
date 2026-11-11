@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Protocol
+
 import pygame
 
 from src.componentes_interface import (
@@ -85,6 +89,46 @@ class celula_mapa(entidades):
         self.coluna = coluna
 
 
+class EstadoInterface(Protocol):
+    def processar_tecla(self, jogo: interface, tecla: int) -> None: ...
+
+
+class EstadoPosicionamento:
+    def processar_tecla(self, jogo: interface, tecla: int) -> None:
+        if not isinstance(jogo.selecao_atual, celula_mapa):
+            return
+        if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            celula = jogo.selecao_atual
+            if jogo._celula_valida(celula.linha, celula.coluna):
+                jogo.posicao_feiticeira = celula
+                jogo.estado_atual = jogo.estado_partida
+            return
+
+        direcoes = {
+            pygame.K_w: (0, -1),
+            pygame.K_a: (-1, 0),
+            pygame.K_s: (0, 1),
+            pygame.K_d: (1, 0),
+        }
+        direcao = direcoes.get(tecla)
+        if direcao is None:
+            return
+
+        dx, dy = direcao
+        linha = jogo.selecao_atual.linha + dy
+        coluna = jogo.selecao_atual.coluna + dx
+        if not jogo._celula_valida(linha, coluna):
+            return
+
+        indice = linha * jogo.colunas_mapa + coluna
+        jogo._selecionar(jogo.celulas_mapa[indice])
+
+
+class EstadoPartida:
+    def processar_tecla(self, jogo: interface, tecla: int) -> None:
+        jogo._processar_tecla_partida(tecla)
+
+
 class interface:
     colunas_mapa = 8
     linhas_mapa = 5
@@ -138,8 +182,14 @@ class interface:
             *self.mao_jogador.cartas,
             *self.celulas_mapa,
         ]
-        self.selecao_atual = self.mao_jogador.cartas[0]
+        primeira_linha_valida = self.linhas_mapa - 2
+        indice_primeira_celula_valida = primeira_linha_valida * self.colunas_mapa
+        self.selecao_atual = self.celulas_mapa[indice_primeira_celula_valida]
         self.selecao_atual.selecionado = True
+        self.estado_posicionamento = EstadoPosicionamento()
+        self.estado_partida = EstadoPartida()
+        self.estado_atual: EstadoInterface = self.estado_posicionamento
+        self.posicao_feiticeira: celula_mapa | None = None
         self.atualizar_tamanho((1366, 768))
 
     @staticmethod
@@ -302,6 +352,22 @@ class interface:
             celula.tamanho = (largura_celula, altura_celula)
 
     def processar_tecla(self, tecla: int) -> None:
+        self.estado_atual.processar_tecla(self, tecla)
+
+    def _celula_valida(self, linha: int, coluna: int) -> bool:
+        if not (
+            self.linhas_mapa - 2 <= linha < self.linhas_mapa
+            and 0 <= coluna < self.colunas_mapa
+        ):
+            return False
+
+        indice = linha * self.colunas_mapa + coluna
+        return (
+            self.mapa_jogo.grid_atributos[indice] == "campo"
+            and not self.mapa_jogo.grid_cartas[indice]
+        )
+
+    def _processar_tecla_partida(self, tecla: int) -> None:
         if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self.componente_brilho.ativar()
             if self.selecao_atual is self.baralho_jogador:
@@ -400,6 +466,7 @@ class interface:
             self.linhas_mapa,
             self.tamanho_tela,
             self.selecao_atual if isinstance(self.selecao_atual, celula_mapa) else None,
+            self.posicao_feiticeira,
         )
         self.componente_recursos.desenhar_baralho(tela, self.baralho_jogador)
         self.componente_maos.desenhar(

@@ -190,6 +190,7 @@ class ComponenteMapa:
         linhas: int,
         tamanho_tela: tuple[int, int],
         celula_selecionada: celula_mapa | None = None,
+        celula_feiticeira: celula_mapa | None = None,
     ) -> None:
         pygame.draw.rect(
             tela,
@@ -227,6 +228,32 @@ class ComponenteMapa:
                     )
 
         mapa.componente_grafico.desenhar_entidade(tela, mapa)
+        if celula_feiticeira is not None:
+            centro_x = celula_feiticeira.x + celula_feiticeira.tamanho[0] // 2
+            centro_y = celula_feiticeira.y + celula_feiticeira.tamanho[1] // 2
+            raio = max(4, min(celula_feiticeira.tamanho) // 8)
+            pygame.draw.polygon(
+                tela,
+                (126, 73, 170),
+                (
+                    (centro_x, centro_y - 2 * raio),
+                    (centro_x - 2 * raio, centro_y - raio // 2),
+                    (centro_x + 2 * raio, centro_y - raio // 2),
+                ),
+            )
+            pygame.draw.line(
+                tela,
+                (126, 73, 170),
+                (centro_x - 2 * raio, centro_y - raio // 2),
+                (centro_x + 2 * raio, centro_y - raio // 2),
+                max(2, raio // 2),
+            )
+            pygame.draw.circle(
+                tela,
+                (243, 207, 166),
+                (centro_x, centro_y + raio // 2),
+                raio,
+            )
         self.texto.desenhar(
             tela,
             "Mapa",

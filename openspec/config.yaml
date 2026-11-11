@@ -32,5 +32,16 @@ githubCopilot:
 #     archive:
 #       guidance:
 #         - Summarize the archive outcome before finishing
-context:
-  
+context: |
+  Ars Tactica é um jogo tático de cartas em Python.
+  Mantenha as mudanças dentro do escopo da demo de uma batalha,
+  salvo quando a solicitação pedir explicitamente uma expansão.
+  Escreva os artefatos do OpenSpec em português.
+  Toda lógica nova do jogo deve usar o padrão State para representar comportamentos dependentes de estado.
+  Não force o padrão State em utilitários ou componentes de interface sem comportamento dependente de estado.
+
+operations:
+  apply:
+    guidance:
+      - Ao implementar lógica de jogo, modele estados e transições com o padrão State.
+      - Não aplique State a utilitários ou componentes de interface sem comportamento dependente de estado.
