@@ -37,78 +37,71 @@ class ComponenteMaos:
     def __init__(self, texto: ComponenteTexto) -> None:
         self.texto = texto
 
-    def desenhar_oponente(
+    def desenhar(
         self,
         tela: pygame.Surface,
         mao: mao,
         largura_tela: int,
+        titulo: str,
+        cartas_reveladas: bool,
+        deslocamento_titulo: tuple[float, float],
     ) -> None:
-        mao.selecionado = False
+        if not cartas_reveladas:
+            mao.selecionado = False
+
         mao.componente_grafico.desenhar_entidade(tela, mao)
         self.texto.desenhar(
             tela,
-            "Mão do oponente",
-            mao.x + mao.tamanho[0] * 0.36,
-            mao.y + mao.tamanho[1] * 0.08,
+            titulo,
+            mao.x + mao.tamanho[0] * deslocamento_titulo[0],
+            mao.y + mao.tamanho[1] * deslocamento_titulo[1],
         )
-        raio = max(1, round(largura_tela * 0.003))
-        borda = max(1, round(largura_tela * 0.0015))
-        for carta in mao.cartas:
-            retangulo = pygame.Rect(carta.x, carta.y, *carta.tamanho)
-            pygame.draw.rect(tela, (110, 68, 76), retangulo, border_radius=raio)
-            pygame.draw.rect(
-                tela,
-                (185, 137, 137),
-                retangulo,
-                borda,
-                border_radius=raio,
-            )
 
-    def desenhar_jogador(
-        self,
-        tela: pygame.Surface,
-        mao: mao,
-        largura_tela: int,
-    ) -> None:
-        mao.componente_grafico.desenhar_entidade(tela, mao)
-        self.texto.desenhar(
-            tela,
-            "Sua mão",
-            mao.x + largura_tela * 0.015,
-            mao.y + mao.tamanho[1] * 0.04,
-        )
-        raio = max(1, round(largura_tela * 0.004))
+        raio = max(1, round(largura_tela * (0.004 if cartas_reveladas else 0.003)))
         borda = max(1, round(largura_tela * 0.0015))
-        borda_selecao = max(2, round(largura_tela * 0.003))
-
         for indice, carta in enumerate(mao.cartas):
             retangulo = pygame.Rect(carta.x, carta.y, *carta.tamanho)
-            pygame.draw.rect(
-                tela,
-                (80, 91, 121),
-                retangulo,
-                border_radius=raio,
-            )
-            pygame.draw.rect(
-                tela,
-                (170, 181, 207),
-                retangulo,
-                borda,
-                border_radius=raio,
-            )
-            self.texto.desenhar(
-                tela,
-                f"Carta {indice + 1}",
-                carta.x + carta.tamanho[0] * 0.08,
-                carta.y + carta.tamanho[1] * 0.40,
-                True,
-            )
-            if carta.selecionado:
+            if cartas_reveladas:
                 pygame.draw.rect(
                     tela,
-                    (255, 255, 0),
+                    (80, 91, 121),
                     retangulo,
-                    borda_selecao,
+                    border_radius=raio,
+                )
+                pygame.draw.rect(
+                    tela,
+                    (170, 181, 207),
+                    retangulo,
+                    borda,
+                    border_radius=raio,
+                )
+                self.texto.desenhar(
+                    tela,
+                    f"Carta {indice + 1}",
+                    carta.x + carta.tamanho[0] * 0.08,
+                    carta.y + carta.tamanho[1] * 0.40,
+                    True,
+                )
+                if carta.selecionado:
+                    pygame.draw.rect(
+                        tela,
+                        (255, 255, 0),
+                        retangulo,
+                        max(2, round(largura_tela * 0.003)),
+                        border_radius=raio,
+                    )
+            else:
+                pygame.draw.rect(
+                    tela,
+                    (110, 68, 76),
+                    retangulo,
+                    border_radius=raio,
+                )
+                pygame.draw.rect(
+                    tela,
+                    (185, 137, 137),
+                    retangulo,
+                    borda,
                     border_radius=raio,
                 )
 

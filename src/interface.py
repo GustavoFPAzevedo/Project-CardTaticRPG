@@ -88,6 +88,14 @@ class celula_mapa(entidades):
 class interface:
     colunas_mapa = 8
     linhas_mapa = 5
+    posicao_proporcional_mao_oponente = (0.25, 0.02)
+    tamanho_proporcional_mao_oponente = (0.50, 0.12)
+    posicao_proporcional_mao_jogador = (0.16, 0.77)
+    tamanho_proporcional_mao_jogador = (0.815, 0.20)
+    cartas_mao_oponente_reveladas = False
+    cartas_mao_jogador_reveladas = True
+    deslocamento_titulo_mao_oponente = (0.36, 0.08)
+    deslocamento_titulo_mao_jogador = (0.015, 0.04)
     limite_cartas_mao = 7
     largura_tela_referencia = 1366
     altura_tela_referencia = 768
@@ -164,8 +172,14 @@ class interface:
 
         self._definir_geometria(
             self.mao_oponente,
-            (0.25 * largura, 0.02 * altura),
-            (0.50 * largura, 0.12 * altura),
+            (
+                self.posicao_proporcional_mao_oponente[0] * largura,
+                self.posicao_proporcional_mao_oponente[1] * altura,
+            ),
+            (
+                self.tamanho_proporcional_mao_oponente[0] * largura,
+                self.tamanho_proporcional_mao_oponente[1] * altura,
+            ),
             (45, 48, 63),
         )
         self._definir_geometria(
@@ -176,8 +190,14 @@ class interface:
         )
         self._definir_geometria(
             self.mao_jogador,
-            (0.16 * largura, 0.77 * altura),
-            (0.815 * largura, 0.20 * altura),
+            (
+                self.posicao_proporcional_mao_jogador[0] * largura,
+                self.posicao_proporcional_mao_jogador[1] * altura,
+            ),
+            (
+                self.tamanho_proporcional_mao_jogador[0] * largura,
+                self.tamanho_proporcional_mao_jogador[1] * altura,
+            ),
             (45, 48, 63),
         )
         self._definir_geometria(
@@ -357,10 +377,13 @@ class interface:
     def desenhar(self, tela: pygame.Surface) -> None:
         self.atualizar_tamanho(tela.get_size())
         tela.fill((24, 27, 35))
-        self.componente_maos.desenhar_oponente(
+        self.componente_maos.desenhar(
             tela,
             self.mao_oponente,
             self.tamanho_tela[0],
+            "Mão do oponente",
+            self.cartas_mao_oponente_reveladas,
+            self.deslocamento_titulo_mao_oponente,
         )
         self.componente_recursos.desenhar_energias(
             tela,
@@ -379,10 +402,13 @@ class interface:
             self.selecao_atual if isinstance(self.selecao_atual, celula_mapa) else None,
         )
         self.componente_recursos.desenhar_baralho(tela, self.baralho_jogador)
-        self.componente_maos.desenhar_jogador(
+        self.componente_maos.desenhar(
             tela,
             self.mao_jogador,
             self.tamanho_tela[0],
+            "Sua mão",
+            self.cartas_mao_jogador_reveladas,
+            self.deslocamento_titulo_mao_jogador,
         )
         self.componente_brilho.desenhar(
             tela,
