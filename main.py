@@ -1,19 +1,11 @@
 import pygame
 
+from src.entrada_teclado import EntradaTeclado
 from src.interface import interface
 
 
-def handle_input(interface_jogo: interface) -> bool:
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            return False
-        if event.type == pygame.VIDEORESIZE:
-            tamanho = (event.w, event.h)
-            pygame.display.set_mode(tamanho, pygame.RESIZABLE)
-            interface_jogo.atualizar_tamanho(tamanho)
-        if event.type == pygame.KEYDOWN:
-            interface_jogo.processar_tecla(event.key)
-    return True
+def handle_input(entrada: EntradaTeclado) -> bool:
+    return entrada.processar_eventos()
 
 
 def main() -> None:
@@ -22,10 +14,11 @@ def main() -> None:
     screen = pygame.display.set_mode((1366, 768), pygame.RESIZABLE)
     clock = pygame.time.Clock()
     interface_jogo = interface()
+    entrada = EntradaTeclado(interface_jogo)
     running = True
 
     while running:
-        running = handle_input(interface_jogo)
+        running = handle_input(entrada)
         if running:
             tela_atual = pygame.display.get_surface()
             if tela_atual is None:
@@ -34,6 +27,7 @@ def main() -> None:
             interface_jogo.desenhar(screen)
             pygame.display.flip()
             clock.tick(60)
+            entrada.avancar_frame()
 
     pygame.quit()
 

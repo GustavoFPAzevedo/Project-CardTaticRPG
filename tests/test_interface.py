@@ -55,18 +55,393 @@ class PlacementStateTests(unittest.TestCase):
         self.jogo.processar_tecla(pygame.K_RETURN)
         return carta
 
+    def posicionar_invocacao_no_campo(
+        self,
+        movimento: int = 3,
+    ) -> tuple[invocação, celula_mapa]:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        carta = self.jogo.mao_jogador.cartas[0]
+        carta.movimento = movimento
+        self.jogo._selecionar(carta)
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        origem = self.jogo.selecao_atual
+        self.assertIsInstance(origem, celula_mapa)
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIs(self.jogo.mapa_jogo.grid_cartas[
+            origem.linha * self.jogo.colunas_mapa + origem.coluna
+        ], carta)
+        return carta, origem
+
     def posicao_selecionada(self) -> tuple[int, int]:
         selecao = self.jogo.selecao_atual
         self.assertIsInstance(selecao, celula_mapa)
         return (selecao.linha, selecao.coluna)
+
+    def ocupar_celula(
+        self,
+        linha: int,
+        coluna: int,
+        ocupante: str = "ocupada",
+    ) -> celula_mapa:
+        celula = self.jogo.celulas_mapa[linha * self.jogo.colunas_mapa + coluna]
+        self.jogo.mapa_jogo.grid_cartas[
+            linha * self.jogo.colunas_mapa + coluna
+        ] = ocupante
+        return celula
 
     def test_starts_in_placement_on_first_valid_cell(self) -> None:
         self.assertIsInstance(self.jogo.estado_atual, EstadoPosicionamento)
         self.assertIsInstance(self.jogo.selecao_atual, celula_mapa)
         self.assertEqual(
             self.posicao_selecionada(),
-            (self.jogo.linhas_mapa - 2, 0),
+            (
+                self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial,
+                (
+                    self.jogo.colunas_mapa
+                    - self.jogo.colunas_zona_posicionamento_inicial
+                )
+                // 2,
+            ),
         )
+
+    def test_initial_zone_includes_only_its_four_rows_and_center_columns(self) -> None:
+        primeira_linha = (
+            self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial
+        )
+        primeira_coluna = (
+            self.jogo.colunas_mapa - self.jogo.colunas_zona_posicionamento_inicial
+        ) // 2
+        ultima_linha = self.jogo.linhas_mapa - 1
+        ultima_coluna = (
+            primeira_coluna + self.jogo.colunas_zona_posicionamento_inicial - 1
+        )
+
+        self.assertTrue(self.jogo._celula_valida(primeira_linha, primeira_coluna))
+        self.assertTrue(self.jogo._celula_valida(ultima_linha, ultima_coluna))
+        self.assertFalse(self.jogo._celula_valida(primeira_linha - 1, primeira_coluna))
+        self.assertFalse(self.jogo._celula_valida(primeira_linha, primeira_coluna - 1))
+        self.assertFalse(self.jogo._celula_valida(ultima_linha + 1, primeira_coluna))
+        self.assertFalse(self.jogo._celula_valida(ultima_linha, ultima_coluna + 1))
+
+        indice_agua = primeira_linha * self.jogo.colunas_mapa + primeira_coluna + 1
+        indice_ocupada = primeira_linha * self.jogo.colunas_mapa + primeira_coluna + 2
+        self.jogo.mapa_jogo.grid_atributos[indice_agua] = "agua"
+        self.jogo.mapa_jogo.grid_cartas[indice_ocupada] = "ocupada"
+        self.assertFalse(self.jogo._celula_valida(primeira_linha, primeira_coluna + 1))
+        self.assertFalse(self.jogo._celula_valida(primeira_linha, primeira_coluna + 2))
+
+    def test_outside_initial_zone_cannot_be_confirmed(self) -> None:
+        primeira_coluna = (
+            self.jogo.colunas_mapa - self.jogo.colunas_zona_posicionamento_inicial
+        ) // 2
+        celula_fora = self.jogo.celulas_mapa[
+            (self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial - 1)
+            * self.jogo.colunas_mapa
+            + primeira_coluna
+        ]
+        self.jogo._selecionar(celula_fora)
+
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPosicionamento)
+        self.assertIsNone(self.jogo.posicao_feiticeira)
+        self.assertEqual(self.jogo.mao_jogador.cartas, [])
+
+    def test_map_has_square_cells_and_scales_with_the_window(self) -> None:
+        self.assertEqual((self.jogo.colunas_mapa, self.jogo.linhas_mapa), (30, 30))
+        self.assertEqual(len(self.jogo.mapa_jogo.grid_atributos), 900)
+        self.assertEqual(len(self.jogo.mapa_jogo.grid_cartas), 900)
+        self.assertEqual(self.jogo.tamanho_celula_mapa, 85)
+        self.assertTrue(
+            all(
+                celula.tamanho == (85, 85)
+                for celula in self.jogo.celulas_mapa
+            )
+        )
+
+        self.jogo.atualizar_tamanho((683, 384))
+
+        self.assertEqual(self.jogo.tamanho_celula_mapa, 43)
+        self.assertTrue(
+            all(
+                celula.tamanho == (43, 43)
+                for celula in self.jogo.celulas_mapa
+            )
+        )
+        self.assertEqual(self.jogo.mapa_jogo.tamanho, (683, 384))
+
+    def test_camera_keeps_selection_visible_and_clamps_to_map_edges(self) -> None:
+        selecao_inicial = self.jogo.selecao_atual
+        self.assertGreater(self.jogo.deslocamento_camera_y, 0)
+        self.assertGreaterEqual(selecao_inicial.y, 0)
+        self.assertLess(selecao_inicial.y, self.jogo.tamanho_tela[1])
+
+        self.jogo._selecionar(
+            self.jogo.celulas_mapa[
+                (self.jogo.linhas_mapa - 2) * self.jogo.colunas_mapa + 15
+            ]
+        )
+        self.assertGreater(self.jogo.deslocamento_camera_x, 0)
+
+        self.jogo._selecionar(self.jogo.celulas_mapa[-1])
+
+        maximo_x = (
+            self.jogo.colunas_mapa * self.jogo.tamanho_celula_mapa
+            - self.jogo.tamanho_tela[0]
+        )
+        maximo_y = (
+            self.jogo.linhas_mapa * self.jogo.tamanho_celula_mapa
+            - self.jogo.tamanho_tela[1]
+        )
+        self.assertEqual(self.jogo.deslocamento_camera_x, maximo_x)
+        self.assertEqual(self.jogo.deslocamento_camera_y, maximo_y)
+        self.assertLessEqual(
+            self.jogo.selecao_atual.x + self.jogo.tamanho_celula_mapa,
+            self.jogo.tamanho_tela[0],
+        )
+        self.assertLessEqual(
+            self.jogo.selecao_atual.y + self.jogo.tamanho_celula_mapa,
+            self.jogo.tamanho_tela[1],
+        )
+
+    def test_camera_starts_scrolling_at_three_cell_margin(self) -> None:
+        linha = self.jogo.linhas_mapa - 2
+        self.jogo._selecionar(
+            self.jogo.celulas_mapa[linha * self.jogo.colunas_mapa + 12]
+        )
+        self.assertEqual(self.jogo.deslocamento_camera_x, 0)
+
+        self.jogo._selecionar(
+            self.jogo.celulas_mapa[linha * self.jogo.colunas_mapa + 13]
+        )
+
+        self.assertGreater(self.jogo.deslocamento_camera_x, 0)
+        self.assertEqual(
+            self.jogo.selecao_atual.x + self.jogo.tamanho_celula_mapa,
+            self.jogo.tamanho_tela[0] - 3 * self.jogo.tamanho_celula_mapa,
+        )
+
+    def test_camera_keeps_selection_visible_when_viewport_is_too_small_for_margin(
+        self,
+    ) -> None:
+        self.jogo.atualizar_tamanho((1, 1))
+        self.jogo._selecionar(self.jogo.celulas_mapa[-1])
+
+        self.assertEqual(self.jogo.tamanho_celula_mapa, 1)
+        self.assertEqual(
+            (self.jogo.selecao_atual.x, self.jogo.selecao_atual.y),
+            (0, 0),
+        )
+        self.assertLessEqual(
+            self.jogo.selecao_atual.x + self.jogo.tamanho_celula_mapa,
+            self.jogo.mapa_jogo.tamanho[0],
+        )
+        self.assertLessEqual(
+            self.jogo.selecao_atual.y + self.jogo.tamanho_celula_mapa,
+            self.jogo.mapa_jogo.tamanho[1],
+        )
+
+    def test_map_renderer_draws_only_cells_in_the_viewport(self) -> None:
+        tela = pygame.Surface(self.jogo.tamanho_tela)
+        with patch.object(self.jogo.componente_texto, "desenhar") as draw_text:
+            self.jogo.componente_mapa.desenhar(
+                tela,
+                self.jogo.mapa_jogo,
+                self.jogo.colunas_mapa,
+                self.jogo.linhas_mapa,
+                self.jogo.tamanho_tela,
+                self.jogo.tamanho_celula_mapa,
+                (
+                    self.jogo.deslocamento_camera_x,
+                    self.jogo.deslocamento_camera_y,
+                ),
+                self.jogo.selecao_atual,
+            )
+
+        self.assertLess(draw_text.call_count, len(self.jogo.celulas_mapa))
+
+    def test_map_entities_and_highlights_stay_aligned_after_horizontal_scroll(
+        self,
+    ) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.processar_tecla(pygame.K_TAB)
+        feiticeira = self.jogo.celulas_mapa[
+            (self.jogo.linhas_mapa - 2) * self.jogo.colunas_mapa
+            + self.jogo.colunas_mapa
+            - 1
+        ]
+        self.jogo.posicao_feiticeira = feiticeira
+        self.jogo._selecionar(feiticeira)
+        carta = self.jogo.mao_jogador.cartas[0]
+        celula_carta = self.jogo.celulas_mapa[
+            (feiticeira.linha - 1) * self.jogo.colunas_mapa
+            + feiticeira.coluna
+            - 1
+        ]
+        self.jogo.mapa_jogo.grid_cartas[
+            celula_carta.linha * self.jogo.colunas_mapa + celula_carta.coluna
+        ] = carta
+        self.jogo._remover_carta_da_mao(carta, self.jogo.mao_jogador)
+        self.jogo.estado_atual = EstadoPosicionamentoInvocacao_modulo(carta)
+        self.jogo._selecionar(
+            self.jogo.celulas_mapa[
+                (feiticeira.linha - 1) * self.jogo.colunas_mapa
+                + feiticeira.coluna
+            ]
+        )
+        self.assertGreater(self.jogo.deslocamento_camera_x, 0)
+        tela = pygame.Surface(self.jogo.tamanho_tela)
+
+        with patch.object(self.jogo.componente_texto, "desenhar") as draw_text:
+            self.jogo.desenhar(tela)
+
+        chamadas_nome_carta = [
+            chamada.args
+            for chamada in draw_text.call_args_list
+            if chamada.args[1] == carta.nomeDaCarta
+        ]
+        self.assertTrue(chamadas_nome_carta)
+        self.assertTrue(
+            any(
+                celula_carta.x <= chamada[2] < celula_carta.x + celula_carta.tamanho[0]
+                and celula_carta.y
+                <= chamada[3]
+                < celula_carta.y + celula_carta.tamanho[1]
+                for chamada in chamadas_nome_carta
+            )
+        )
+
+        ponto_rosto = (
+            feiticeira.x + feiticeira.tamanho[0] // 2,
+            feiticeira.y + feiticeira.tamanho[1] // 2
+            + max(4, min(feiticeira.tamanho) // 8) // 2,
+        )
+        self.assertEqual(tuple(tela.get_at(ponto_rosto)[:3]), (243, 207, 166))
+
+        celula_destacada = self.jogo.celulas_mapa[
+            feiticeira.linha * self.jogo.colunas_mapa + feiticeira.coluna - 1
+        ]
+        ponto_destacado = (
+            celula_destacada.x + celula_destacada.tamanho[0] * 3 // 4,
+            celula_destacada.y + celula_destacada.tamanho[1] * 3 // 4,
+        )
+        self.assertEqual(
+            tuple(tela.get_at(ponto_destacado)[:3]),
+            (113, 145, 105),
+        )
+
+    def test_ui_panels_start_hidden_while_energies_are_drawn(self) -> None:
+        self.assertFalse(self.jogo.ui_visivel)
+        tela = pygame.Surface(self.jogo.tamanho_tela)
+
+        with (
+            patch.object(self.jogo.componente_maos, "desenhar") as draw_hands,
+            patch.object(
+                self.jogo.componente_recursos,
+                "desenhar_baralho",
+            ) as draw_deck,
+            patch.object(
+                self.jogo.componente_recursos,
+                "desenhar_energias",
+            ) as draw_energies,
+        ):
+            self.jogo.desenhar(tela)
+
+        draw_hands.assert_not_called()
+        draw_deck.assert_not_called()
+        draw_energies.assert_called_once()
+
+    def test_initial_position_enters_game_focused_on_ui(self) -> None:
+        selecao_mapa = self.jogo.selecao_atual
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertTrue(self.jogo.foco_ui)
+        self.assertIs(self.jogo.selecao_atual, self.jogo.mao_jogador.cartas[0])
+
+        self.jogo.processar_tecla(pygame.K_a)
+        self.assertIs(self.jogo.selecao_atual, self.jogo.baralho_jogador)
+        self.jogo.processar_tecla(pygame.K_d)
+        self.assertIs(self.jogo.selecao_atual, self.jogo.mao_jogador.cartas[0])
+        self.jogo.processar_tecla(pygame.K_w)
+        self.assertIn(
+            self.jogo.selecao_atual,
+            [self.jogo.baralho_jogador, *self.jogo.mao_jogador.cartas],
+        )
+
+        self.jogo.processar_tecla(pygame.K_TAB)
+        self.assertFalse(self.jogo.ui_visivel)
+        self.assertFalse(self.jogo.foco_ui)
+        self.assertIs(self.jogo.selecao_atual, selecao_mapa)
+
+    def test_empty_hand_uses_deck_as_ui_focus_fallback(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.mao_jogador.cartas.clear()
+        self.jogo.selecao_ui = None
+
+        self.jogo.processar_tecla(pygame.K_TAB)
+        self.jogo.processar_tecla(pygame.K_TAB)
+
+        self.assertIs(self.jogo.selecao_atual, self.jogo.baralho_jogador)
+        self.assertTrue(self.jogo.foco_ui)
+
+    def test_tab_during_initial_placement_preserves_map_selection(self) -> None:
+        selecao_mapa = self.jogo.selecao_atual
+
+        self.jogo.processar_tecla(pygame.K_TAB)
+
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertFalse(self.jogo.foco_ui)
+        self.assertIs(self.jogo.selecao_atual, selecao_mapa)
+
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertTrue(self.jogo.foco_ui)
+        self.assertIs(self.jogo.selecao_atual, self.jogo.mao_jogador.cartas[0])
+
+    def test_tab_and_cancel_during_invocation_restore_ui_focus(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        carta = self.jogo.selecao_atual
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        selecao_mapa = self.jogo.selecao_atual
+
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPosicionamentoInvocacao_modulo)
+        self.assertFalse(self.jogo.ui_visivel)
+
+        self.jogo.processar_tecla(pygame.K_TAB)
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertIs(self.jogo.selecao_atual, selecao_mapa)
+        self.jogo.processar_tecla(pygame.K_ESCAPE)
+
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertTrue(self.jogo.foco_ui)
+        self.assertIs(self.jogo.selecao_atual, carta)
+
+    def test_tab_during_movement_preserves_map_and_restores_focus_on_confirm(self) -> None:
+        carta, origem = self.posicionar_invocacao_no_campo()
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPosicionamentoInvocacao_modulo)
+        self.assertIs(self.jogo.selecao_atual, origem)
+
+        self.jogo.processar_tecla(pygame.K_TAB)
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertIs(self.jogo.selecao_atual, origem)
+        destino = self.jogo.celulas_mapa[
+            (origem.linha - 1) * self.jogo.colunas_mapa + origem.coluna
+        ]
+        self.jogo._selecionar(destino)
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertTrue(self.jogo.foco_ui)
+        self.assertIn(
+            self.jogo.selecao_atual,
+            [self.jogo.baralho_jogador, *self.jogo.mao_jogador.cartas],
+        )
+        self.assertNotIn(carta, self.jogo.mao_jogador.cartas)
 
     def test_gameplay_action_is_blocked_before_position_confirmation(self) -> None:
         cartas_no_baralho = self.jogo.baralho_jogador.quantidade_cartas
@@ -247,10 +622,14 @@ class PlacementStateTests(unittest.TestCase):
         self.assertEqual(self.jogo.energia_jogador.energia_atual, 2)
 
     def test_keypad_enter_confirms_position(self) -> None:
+        posicao = self.jogo.selecao_atual
         self.jogo.processar_tecla(pygame.K_KP_ENTER)
 
         self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
-        self.assertIs(self.jogo.posicao_feiticeira, self.jogo.selecao_atual)
+        self.assertIs(self.jogo.posicao_feiticeira, posicao)
+        self.assertTrue(self.jogo.ui_visivel)
+        self.assertTrue(self.jogo.foco_ui)
+        self.assertIs(self.jogo.selecao_atual, self.jogo.mao_jogador.cartas[0])
 
     def test_wizard_marker_remains_after_selection_changes(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
@@ -279,64 +658,154 @@ class PlacementStateTests(unittest.TestCase):
             (243, 207, 166),
         )
 
-    def test_wasd_moves_only_between_valid_cells_in_bottom_rows(self) -> None:
+    def test_wasd_moves_only_between_valid_cells_in_initial_zone(self) -> None:
         for tecla in (pygame.K_d, pygame.K_s, pygame.K_w, pygame.K_a):
             self.jogo.processar_tecla(tecla)
 
-        self.assertEqual(self.posicao_selecionada(), (self.jogo.linhas_mapa - 2, 0))
+        self.assertEqual(
+            self.posicao_selecionada(),
+            (
+                self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial,
+                (
+                    self.jogo.colunas_mapa
+                    - self.jogo.colunas_zona_posicionamento_inicial
+                )
+                // 2,
+            ),
+        )
 
-    def test_upper_rows_and_board_edges_cannot_be_selected(self) -> None:
+    def test_cells_outside_initial_zone_cannot_be_selected(self) -> None:
+        primeira_linha = (
+            self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial
+        )
+        primeira_coluna = (
+            self.jogo.colunas_mapa - self.jogo.colunas_zona_posicionamento_inicial
+        ) // 2
         self.jogo.processar_tecla(pygame.K_w)
         self.jogo.processar_tecla(pygame.K_a)
-        self.assertEqual(self.posicao_selecionada(), (self.jogo.linhas_mapa - 2, 0))
+        self.assertEqual(self.posicao_selecionada(), (primeira_linha, primeira_coluna))
 
-        for _ in range(self.jogo.colunas_mapa - 1):
+        for _ in range(self.jogo.colunas_zona_posicionamento_inicial - 1):
             self.jogo.processar_tecla(pygame.K_d)
-        self.assertEqual(
-            self.posicao_selecionada(),
-            (self.jogo.linhas_mapa - 2, self.jogo.colunas_mapa - 1),
+        ultima_coluna = (
+            primeira_coluna + self.jogo.colunas_zona_posicionamento_inicial - 1
         )
+        self.assertEqual(self.posicao_selecionada(), (primeira_linha, ultima_coluna))
         self.jogo.processar_tecla(pygame.K_d)
+        self.assertEqual(self.posicao_selecionada(), (primeira_linha, ultima_coluna))
+
+        for _ in range(self.jogo.linhas_zona_posicionamento_inicial - 1):
+            self.jogo.processar_tecla(pygame.K_s)
         self.assertEqual(
             self.posicao_selecionada(),
-            (self.jogo.linhas_mapa - 2, self.jogo.colunas_mapa - 1),
+            (self.jogo.linhas_mapa - 1, ultima_coluna),
         )
-
         self.jogo.processar_tecla(pygame.K_s)
         self.assertEqual(
             self.posicao_selecionada(),
-            (self.jogo.linhas_mapa - 1, self.jogo.colunas_mapa - 1),
+            (self.jogo.linhas_mapa - 1, ultima_coluna),
         )
-        self.jogo.processar_tecla(pygame.K_s)
+
+    def test_initial_navigation_skips_blocked_cells_and_stops_without_destination(
+        self,
+    ) -> None:
+        linha = (
+            self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial
+        )
+        coluna = (
+            self.jogo.colunas_mapa - self.jogo.colunas_zona_posicionamento_inicial
+        ) // 2
+        indice_agua = linha * self.jogo.colunas_mapa + coluna + 1
+        indice_ocupada = linha * self.jogo.colunas_mapa + coluna + 2
+        self.jogo.mapa_jogo.grid_atributos[indice_agua] = "agua"
+        self.jogo.mapa_jogo.grid_cartas[indice_ocupada] = "ocupada"
+        for coluna_bloqueada in range(
+            coluna + 4,
+            coluna + self.jogo.colunas_zona_posicionamento_inicial,
+        ):
+            self.jogo.mapa_jogo.grid_atributos[
+                linha * self.jogo.colunas_mapa + coluna_bloqueada
+            ] = "agua"
+
+        self.jogo.processar_tecla(pygame.K_d)
+        self.assertEqual(self.posicao_selecionada(), (linha, coluna + 3))
+
+        self.jogo.processar_tecla(pygame.K_d)
+        self.assertEqual(self.posicao_selecionada(), (linha, coluna + 3))
+
+    def test_invocation_navigation_skips_blocked_cells_within_placement_range(
+        self,
+    ) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        feiticeira = self.jogo.celulas_mapa[2 * self.jogo.colunas_mapa + 3]
+        self.jogo.posicao_feiticeira = feiticeira
+        carta = self.jogo.mao_jogador.cartas[0]
+        self.jogo._selecionar(carta)
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        origem = self.jogo.selecao_atual
+        self.assertIsInstance(origem, celula_mapa)
+        self.assertEqual((origem.linha, origem.coluna), (1, 2))
+        self.jogo.mapa_jogo.grid_atributos[
+            origem.linha * self.jogo.colunas_mapa + origem.coluna + 1
+        ] = "agua"
+
+        self.jogo.processar_tecla(pygame.K_d)
+
         self.assertEqual(
             self.posicao_selecionada(),
-            (self.jogo.linhas_mapa - 1, self.jogo.colunas_mapa - 1),
+            (origem.linha, origem.coluna + 2),
+        )
+        self.jogo.processar_tecla(pygame.K_d)
+        self.assertEqual(
+            self.posicao_selecionada(),
+            (origem.linha, origem.coluna + 2),
         )
 
-    def test_cells_without_field_or_with_cards_are_rejected(self) -> None:
-        linha = self.jogo.linhas_mapa - 2
-        coluna = 1
-        indice = linha * self.jogo.colunas_mapa + coluna
-        self.jogo.mapa_jogo.grid_atributos[indice] = "agua"
-        self.jogo.processar_tecla(pygame.K_d)
-        self.assertEqual(self.posicao_selecionada(), (linha, 0))
+    def test_movement_navigation_skips_blocker_only_to_reachable_destinations(
+        self,
+    ) -> None:
+        carta, origem_inicial = self.posicionar_invocacao_no_campo(movimento=4)
+        indice_origem_inicial = (
+            origem_inicial.linha * self.jogo.colunas_mapa + origem_inicial.coluna
+        )
+        origem = self.jogo.celulas_mapa[2 * self.jogo.colunas_mapa + 2]
+        indice_origem = origem.linha * self.jogo.colunas_mapa + origem.coluna
+        self.jogo.mapa_jogo.grid_cartas[indice_origem_inicial] = ""
+        self.jogo.mapa_jogo.grid_cartas[indice_origem] = carta
+        self.jogo.mapa_jogo.grid_cartas[
+            2 * self.jogo.colunas_mapa + 3
+        ] = "bloqueio"
+        self.jogo._selecionar(origem)
+        self.jogo.processar_tecla(pygame.K_RETURN)
 
-        self.jogo.mapa_jogo.grid_atributos[indice] = "campo"
-        self.jogo.mapa_jogo.grid_cartas[indice] = "ocupada"
         self.jogo.processar_tecla(pygame.K_d)
-        self.assertEqual(self.posicao_selecionada(), (linha, 0))
+        self.assertEqual(self.posicao_selecionada(), (2, 4))
+
+        self.jogo.processar_tecla(pygame.K_d)
+        self.assertEqual(self.posicao_selecionada(), (2, 4))
 
     def test_initial_placement_highlights_only_valid_cells(self) -> None:
-        linha_valida = self.jogo.linhas_mapa - 2
-        indice_agua = linha_valida * self.jogo.colunas_mapa + 1
-        indice_ocupada = (linha_valida + 1) * self.jogo.colunas_mapa
+        linha_valida = (
+            self.jogo.linhas_mapa - self.jogo.linhas_zona_posicionamento_inicial
+        )
+        coluna_valida = (
+            self.jogo.colunas_mapa - self.jogo.colunas_zona_posicionamento_inicial
+        ) // 2
+        indice_agua = linha_valida * self.jogo.colunas_mapa + coluna_valida + 1
+        indice_ocupada = (
+            (linha_valida + 1) * self.jogo.colunas_mapa + coluna_valida
+        )
         self.jogo.mapa_jogo.grid_atributos[indice_agua] = "agua"
         self.jogo.mapa_jogo.grid_cartas[indice_ocupada] = "ocupada"
 
         tela = pygame.Surface(self.jogo.tamanho_tela)
         self.jogo.desenhar(tela)
-        celula_valida = self.jogo.celulas_mapa[linha_valida * self.jogo.colunas_mapa]
-        celula_invalida = self.jogo.celulas_mapa[(linha_valida - 1) * self.jogo.colunas_mapa]
+        celula_valida = self.jogo.celulas_mapa[
+            linha_valida * self.jogo.colunas_mapa + coluna_valida
+        ]
+        celula_invalida = self.jogo.celulas_mapa[
+            (linha_valida - 1) * self.jogo.colunas_mapa + coluna_valida
+        ]
         celula_agua = self.jogo.celulas_mapa[indice_agua]
         celula_ocupada = self.jogo.celulas_mapa[indice_ocupada]
 
@@ -393,6 +862,192 @@ class PlacementStateTests(unittest.TestCase):
         self.jogo.mapa_jogo.grid_cartas[indice] = "ocupada"
         self.assertFalse(self.jogo._celula_valida_invocacao(linha, coluna))
 
+    def test_movement_reach_uses_orthogonal_and_diagonal_costs(self) -> None:
+        origem = self.ocupar_celula(2, 3, "carta")
+
+        alcançaveis = self.jogo._celulas_alcancaveis_movimento(origem, 2)
+
+        esperadas = {
+            (linha, coluna)
+            for linha in range(1, 4)
+            for coluna in range(2, 5)
+            if (linha, coluna) != (2, 3)
+        } | {(2, 1), (2, 5), (0, 3), (4, 3)}
+        self.assertEqual(alcançaveis, esperadas)
+        self.assertNotIn((1, 5), alcançaveis)
+
+    def test_movement_path_is_blocked_by_water_or_occupied_cells(self) -> None:
+        origem = self.ocupar_celula(2, 2, "carta")
+        obstaculo_indice = 2 * self.jogo.colunas_mapa + 3
+        destino = (2, 4)
+
+        for terreno, ocupante in (("agua", ""), ("campo", "bloqueio")):
+            with self.subTest(terreno=terreno, ocupante=ocupante):
+                self.jogo.mapa_jogo.grid_atributos = ["campo"] * (
+                    self.jogo.colunas_mapa * self.jogo.linhas_mapa
+                )
+                self.jogo.mapa_jogo.grid_cartas = [""] * (
+                    self.jogo.colunas_mapa * self.jogo.linhas_mapa
+                )
+                self.jogo.mapa_jogo.grid_cartas[
+                    2 * self.jogo.colunas_mapa + 2
+                ] = "carta"
+                self.jogo.mapa_jogo.grid_atributos[obstaculo_indice] = terreno
+                self.jogo.mapa_jogo.grid_cartas[obstaculo_indice] = ocupante
+
+                alcançaveis = self.jogo._celulas_alcancaveis_movimento(origem, 2)
+
+                self.assertNotIn(destino, alcançaveis)
+
+    def test_movement_can_route_around_an_obstacle_within_budget(self) -> None:
+        origem = self.ocupar_celula(2, 2, "carta")
+        self.ocupar_celula(2, 3)
+
+        alcançaveis = self.jogo._celulas_alcancaveis_movimento(origem, 4)
+
+        self.assertIn((2, 4), alcançaveis)
+        self.assertNotIn((2, 3), alcançaveis)
+
+    def test_diagonal_movement_requires_at_least_one_open_corner_cell(self) -> None:
+        origem = self.ocupar_celula(2, 2, "carta")
+        self.ocupar_celula(1, 2)
+        self.ocupar_celula(2, 3)
+
+        alcançaveis = self.jogo._celulas_alcancaveis_movimento(origem, 2)
+        self.assertNotIn((1, 3), alcançaveis)
+
+        self.jogo.mapa_jogo.grid_cartas[1 * self.jogo.colunas_mapa + 2] = ""
+        alcançaveis = self.jogo._celulas_alcancaveis_movimento(origem, 2)
+        self.assertIn((1, 3), alcançaveis)
+
+    def test_wizard_cell_blocks_movement_paths_and_destinations(self) -> None:
+        origem = self.ocupar_celula(2, 2, "carta")
+        self.jogo.posicao_feiticeira = self.jogo.celulas_mapa[
+            2 * self.jogo.colunas_mapa + 3
+        ]
+
+        alcançaveis = self.jogo._celulas_alcancaveis_movimento(origem, 2)
+
+        self.assertNotIn((2, 3), alcançaveis)
+        self.assertNotIn((2, 4), alcançaveis)
+
+    def test_movement_highlights_only_reachable_free_destinations(self) -> None:
+        carta, origem = self.posicionar_invocacao_no_campo()
+        feiticeira = self.jogo.posicao_feiticeira
+        if feiticeira is None:
+            self.fail("A posição da feiticeira não foi registrada.")
+        indice_ocupado = (
+            origem.linha * self.jogo.colunas_mapa + origem.coluna + 1
+        )
+        self.jogo.mapa_jogo.grid_cartas[indice_ocupado] = "ocupada"
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        tela = pygame.Surface(self.jogo.tamanho_tela)
+        self.jogo.desenhar(tela)
+        celula_valida = self.jogo.celulas_mapa[
+            (origem.linha - 1) * self.jogo.colunas_mapa + origem.coluna
+        ]
+        celula_ocupada = self.jogo.celulas_mapa[indice_ocupado]
+
+        def cor_interior(celula: celula_mapa) -> tuple[int, int, int]:
+            ponto = (
+                celula.x + celula.tamanho[0] * 3 // 4,
+                celula.y + celula.tamanho[1] * 3 // 4,
+            )
+            return tuple(tela.get_at(ponto)[:3])
+
+        celula_normal = self.jogo.celulas_mapa[
+            (self.jogo.linhas_mapa - 6) * self.jogo.colunas_mapa
+        ]
+        cor_normal = cor_interior(celula_normal)
+        self.assertNotEqual(cor_interior(celula_valida), cor_normal)
+        self.assertEqual(cor_interior(celula_ocupada), cor_normal)
+        self.assertEqual(cor_interior(feiticeira), cor_normal)
+        self.assertEqual(cor_interior(origem), cor_normal)
+        self.assertIn(carta, self.jogo.mapa_jogo.grid_cartas)
+
+    def test_confirming_movement_moves_card_and_spends_energy_only_for_valid_destination(
+        self,
+    ) -> None:
+        carta, origem = self.posicionar_invocacao_no_campo()
+        indice_origem = origem.linha * self.jogo.colunas_mapa + origem.coluna
+        indice_ocupado = indice_origem + 1
+        self.jogo.mapa_jogo.grid_cartas[indice_ocupado] = "ocupada"
+        energia = self.jogo.energia_jogador.energia_atual
+
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        celula_ocupada = self.jogo.celulas_mapa[indice_ocupado]
+        self.assertFalse(
+            self.jogo._confirmar_movimento(carta, origem, celula_ocupada)
+        )
+        self.assertIs(self.jogo.mapa_jogo.grid_cartas[indice_origem], carta)
+        self.assertEqual(self.jogo.energia_jogador.energia_atual, energia)
+
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIsInstance(
+            self.jogo.estado_atual,
+            EstadoPosicionamentoInvocacao_modulo,
+        )
+        self.assertEqual(self.jogo.energia_jogador.energia_atual, energia)
+        self.jogo.processar_tecla(pygame.K_w)
+        destino = self.jogo.selecao_atual
+        self.assertIsInstance(destino, celula_mapa)
+        self.assertEqual(self.jogo.energia_jogador.energia_atual, energia)
+
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        indice_destino = destino.linha * self.jogo.colunas_mapa + destino.coluna
+        self.assertEqual(self.jogo.mapa_jogo.grid_cartas[indice_origem], "")
+        self.assertIs(self.jogo.mapa_jogo.grid_cartas[indice_destino], carta)
+        self.assertEqual(self.jogo.energia_jogador.energia_atual, energia - 1)
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
+
+    def test_enter_on_movable_field_card_starts_placement_without_energy_cost(self) -> None:
+        carta, origem = self.posicionar_invocacao_no_campo()
+        energia = self.jogo.energia_jogador.energia_atual
+
+        self.jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertIsInstance(
+            self.jogo.estado_atual,
+            EstadoPosicionamentoInvocacao_modulo,
+        )
+        self.assertEqual(self.jogo.estado_atual.operacao, "movimento")
+        self.assertIs(self.jogo.estado_atual.carta, carta)
+        self.assertIs(self.jogo.estado_atual.celula_origem, origem)
+        self.assertEqual(self.jogo.energia_jogador.energia_atual, energia)
+
+    def test_zero_movement_or_insufficient_energy_cannot_start_movement(self) -> None:
+        for movimento, energia_atual in ((0, 2), (3, 0)):
+            with self.subTest(movimento=movimento, energia=energia_atual):
+                self.jogo = interface()
+                _, origem = self.posicionar_invocacao_no_campo(movimento)
+                self.jogo.energia_jogador.energia_atual = energia_atual
+
+                self.jogo.processar_tecla(pygame.K_RETURN)
+
+                self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
+                self.assertIs(self.jogo.selecao_atual, origem)
+                self.assertEqual(
+                    self.jogo.energia_jogador.energia_atual,
+                    energia_atual,
+                )
+
+    def test_escape_cancels_movement_and_restores_original_selection(self) -> None:
+        carta, origem = self.posicionar_invocacao_no_campo()
+        indice_origem = origem.linha * self.jogo.colunas_mapa + origem.coluna
+        energia = self.jogo.energia_jogador.energia_atual
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.processar_tecla(pygame.K_w)
+        self.assertIsNot(self.jogo.selecao_atual, origem)
+
+        self.jogo.processar_tecla(pygame.K_ESCAPE)
+
+        self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
+        self.assertIs(self.jogo.selecao_atual, origem)
+        self.assertIs(self.jogo.mapa_jogo.grid_cartas[indice_origem], carta)
+        self.assertEqual(self.jogo.energia_jogador.energia_atual, energia)
+
     def test_enter_on_hand_card_starts_invocation_placement(self) -> None:
         carta = self.iniciar_posicionamento_invocacao()
 
@@ -411,35 +1066,46 @@ class PlacementStateTests(unittest.TestCase):
             self.fail("A posição da feiticeira não foi registrada.")
 
         self.jogo.processar_tecla(pygame.K_d)
-        self.assertEqual(self.posicao_selecionada(), (feiticeira.linha - 1, 1))
+        self.assertEqual(
+            self.posicao_selecionada(),
+            (feiticeira.linha - 1, feiticeira.coluna),
+        )
         self.jogo.processar_tecla(pygame.K_s)
         self.assertEqual(
             self.posicao_selecionada(),
-            (feiticeira.linha, feiticeira.coluna + 1),
+            (feiticeira.linha + 1, feiticeira.coluna),
         )
         self.jogo.processar_tecla(pygame.K_w)
         self.jogo.processar_tecla(pygame.K_w)
         self.assertEqual(
             self.posicao_selecionada(),
-            (feiticeira.linha - 1, feiticeira.coluna + 1),
+            (feiticeira.linha - 1, feiticeira.coluna),
         )
         self.jogo.processar_tecla(pygame.K_w)
         self.assertEqual(
             self.posicao_selecionada(),
-            (feiticeira.linha - 1, feiticeira.coluna + 1),
+            (feiticeira.linha - 1, feiticeira.coluna),
         )
 
-    def test_wizard_cell_cannot_be_selected_during_invocation_placement(self) -> None:
+    def test_invocation_navigation_skips_wizard_cell_to_next_valid_cell(self) -> None:
         self.iniciar_posicionamento_invocacao()
         feiticeira = self.jogo.posicao_feiticeira
         if feiticeira is None:
             self.fail("A posição da feiticeira não foi registrada.")
 
-        self.assertEqual(self.posicao_selecionada(), (feiticeira.linha - 1, feiticeira.coluna))
+        self.jogo._selecionar(
+            self.jogo.celulas_mapa[
+                (feiticeira.linha - 1) * self.jogo.colunas_mapa
+                + feiticeira.coluna
+            ]
+        )
         self.jogo.processar_tecla(pygame.K_s)
 
         self.assertIsNot(self.jogo.selecao_atual, feiticeira)
-        self.assertEqual(self.posicao_selecionada(), (feiticeira.linha - 1, feiticeira.coluna))
+        self.assertEqual(
+            self.posicao_selecionada(),
+            (feiticeira.linha + 1, feiticeira.coluna),
+        )
         self.assertFalse(
             self.jogo._celula_valida_invocacao(feiticeira.linha, feiticeira.coluna)
         )
@@ -449,10 +1115,13 @@ class PlacementStateTests(unittest.TestCase):
         self.jogo.processar_tecla(pygame.K_ESCAPE)
 
         self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
-        self.assertIs(self.jogo.selecao_atual, carta)
+        self.assertIsInstance(self.jogo.selecao_atual, celula_mapa)
+        self.assertFalse(self.jogo.ui_visivel)
         self.assertIn(carta, self.jogo.mao_jogador.cartas)
         self.assertIn(carta, self.jogo.itens_selecionaveis)
         self.assertTrue(all(not carta_no_campo for carta_no_campo in self.jogo.mapa_jogo.grid_cartas))
+        self.jogo.processar_tecla(pygame.K_TAB)
+        self.assertIs(self.jogo.selecao_atual, carta)
 
     def test_invalid_invocation_cell_does_not_consume_card(self) -> None:
         carta = self.iniciar_posicionamento_invocacao()
@@ -518,7 +1187,13 @@ class PlacementStateTests(unittest.TestCase):
             )
             return tuple(tela.get_at(ponto)[:3])
 
-        cor_normal = cor_interior(self.jogo.celulas_mapa[0])
+        cor_normal = cor_interior(
+            self.jogo.celulas_mapa[
+                (feiticeira.linha - 3) * self.jogo.colunas_mapa
+                + feiticeira.coluna
+                + 5
+            ]
+        )
         self.assertNotEqual(cor_interior(celula_valida), cor_normal)
         self.assertEqual(cor_interior(celula_agua), cor_normal)
         self.assertEqual(cor_interior(celula_ocupada), cor_normal)

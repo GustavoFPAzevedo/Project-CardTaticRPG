@@ -208,6 +208,8 @@ class ComponenteMapa:
         colunas: int,
         linhas: int,
         tamanho_tela: tuple[int, int],
+        tamanho_celula: int,
+        deslocamento_camera: tuple[int, int],
         celula_selecionada: celula_mapa | None = None,
         celula_feiticeira: celula_mapa | None = None,
         celulas_validas: set[tuple[int, int]] | None = None,
@@ -217,16 +219,28 @@ class ComponenteMapa:
             (39, 58, 48),
             pygame.Rect(mapa.x, mapa.y, *mapa.tamanho),
         )
-        largura_celula = mapa.tamanho[0] // colunas
-        altura_celula = mapa.tamanho[1] // linhas
+        deslocamento_x, deslocamento_y = deslocamento_camera
+        largura_viewport, altura_viewport = mapa.tamanho
+        coluna_inicial = max(0, deslocamento_x // tamanho_celula)
+        coluna_final = min(
+            colunas,
+            (deslocamento_x + largura_viewport + tamanho_celula - 1)
+            // tamanho_celula,
+        )
+        linha_inicial = max(0, deslocamento_y // tamanho_celula)
+        linha_final = min(
+            linhas,
+            (deslocamento_y + altura_viewport + tamanho_celula - 1)
+            // tamanho_celula,
+        )
         borda = max(1, round(tamanho_tela[0] * 0.001))
         margem = round(tamanho_tela[0] * 0.004)
 
-        for linha in range(linhas):
-            for coluna in range(colunas):
-                x = mapa.x + coluna * largura_celula
-                y = mapa.y + linha * altura_celula
-                retangulo = pygame.Rect(x, y, largura_celula, altura_celula)
+        for linha in range(linha_inicial, linha_final):
+            for coluna in range(coluna_inicial, coluna_final):
+                x = mapa.x + coluna * tamanho_celula - deslocamento_x
+                y = mapa.y + linha * tamanho_celula - deslocamento_y
+                retangulo = pygame.Rect(x, y, tamanho_celula, tamanho_celula)
                 if celulas_validas is not None and (linha, coluna) in celulas_validas:
                     pygame.draw.rect(tela, (113, 145, 105), retangulo)
                 pygame.draw.rect(tela, (85, 111, 85), retangulo, borda)
@@ -251,7 +265,7 @@ class ComponenteMapa:
                             tela,
                             dado,
                             x + margem,
-                            y + altura_celula * (0.2 + indice * 0.14),
+                            y + tamanho_celula * (0.2 + indice * 0.14),
                             True,
                         )
                 if (
@@ -266,7 +280,6 @@ class ComponenteMapa:
                         max(2, round(tamanho_tela[0] * 0.003)),
                     )
 
-        mapa.componente_grafico.desenhar_entidade(tela, mapa)
         if celula_feiticeira is not None:
             centro_x = celula_feiticeira.x + celula_feiticeira.tamanho[0] // 2
             centro_y = celula_feiticeira.y + celula_feiticeira.tamanho[1] // 2
@@ -297,7 +310,7 @@ class ComponenteMapa:
             tela,
             "Mapa",
             mapa.x + mapa.tamanho[0] * 0.47,
-            mapa.y - tamanho_tela[1] * 0.045,
+            mapa.y + tamanho_tela[1] * 0.01,
         )
 
 
