@@ -19,6 +19,7 @@ class ControladorInterface(Protocol):
     mapa_jogo: mapa
     estado_partida: EstadoInterface
     estado_atual: EstadoInterface
+    turno_atual: int
     posicao_feiticeira: celula_mapa | None
     ui_visivel: bool
 
@@ -57,9 +58,31 @@ class ControladorInterface(Protocol):
 
     def _restaurar_foco_apos_posicionamento(self) -> None: ...
 
+    def _encerrar_turno_jogador(self) -> None: ...
+
+    def _encerrar_turno_oponente(self) -> None: ...
+
+    def _iniciar_turno_oponente(self, primeiro_turno: bool = False) -> None: ...
+
+    def avancar_frame_turno(self) -> None: ...
+
+    def _preparar_posicionamento_inicial_oponente(self) -> None: ...
+
+    def _preparar_etapa_oponente(self, etapa: int) -> None: ...
+
+    def _executar_etapa_oponente(self, etapa: int) -> None: ...
+
+    def _preparar_proxima_batalha(self, dono: Literal["jogador", "oponente"]) -> bool: ...
+
+    def _executar_batalha_preparada(self) -> None: ...
+
+    def _finalizar_fase_batalha(self, dono: Literal["jogador", "oponente"]) -> None: ...
+
 
 class EstadoInterface(Protocol):
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None: ...
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None: ...
 
 
 def _proxima_celula_elegivel(
@@ -92,8 +115,11 @@ class EstadoPosicionamento:
             if jogo._celula_valida(celula.linha, celula.coluna):
                 jogo.posicao_feiticeira = celula
                 jogo._distribuir_maos_iniciais()
-                jogo.estado_atual = jogo.estado_partida
+                jogo.turno_atual = 1
+                jogo._preparar_posicionamento_inicial_oponente()
+                jogo.estado_atual = jogo.estado_turno_jogador
                 jogo.ui_visivel = True
+                jogo.foco_ui = True
                 jogo._restaurar_foco_apos_posicionamento()
             return
 
@@ -118,10 +144,83 @@ class EstadoPosicionamento:
         if destino is not None:
             jogo._selecionar(destino)
 
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return
 
-class EstadoPartida:
+
+class EstadoTurnoJogador:
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
         jogo._processar_tecla_partida(tecla)
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return
+
+
+EstadoPartida = EstadoTurnoJogador
+
+
+class EstadoTurnoOponente:
+    def __init__(self, primeiro_turno: bool) -> None:
+        self.primeiro_turno = primeiro_turno
+        self.etapa = 0
+        self.fase = "preparacao"
+        self.quadros_decorridos = 0
+        self.intervalo_acao = 60
+
+    def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        return
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        self.quadros_decorridos += 1
+        if self.quadros_decorridos < self.intervalo_acao:
+            return
+
+        self.quadros_decorridos = 0
+        if self.fase == "preparacao":
+            jogo._executar_etapa_oponente(self.etapa)
+            self.fase = "observacao"
+            return
+
+        if self.fase == "observacao":
+            if self.primeiro_turno:
+                self.etapa += 1
+                if self.etapa <= 3:
+                    jogo._preparar_etapa_oponente(self.etapa)
+                    self.fase = "preparacao"
+                    return
+            jogo._encerrar_turno_oponente()
+
+
+class EstadoBatalha:
+    def __init__(self, dono: Literal["jogador", "oponente"]) -> None:
+        self.dono = dono
+        self.fase = "preparacao"
+        self.quadros_decorridos = 0
+        self.intervalo_acao = 60
+
+    def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        return
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        self.quadros_decorridos += 1
+        if self.quadros_decorridos < self.intervalo_acao:
+            return
+
+        self.quadros_decorridos = 0
+        if self.fase == "preparacao":
+            if not jogo._preparar_proxima_batalha(self.dono):
+                jogo._finalizar_fase_batalha(self.dono)
+                return
+            self.fase = "ataque"
+            return
+
+        if self.fase == "ataque":
+            jogo._executar_batalha_preparada()
+            self.fase = "observacao"
+            return
+
+        if self.fase == "observacao":
+            self.fase = "preparacao"
 
 
 class EstadoPosicionamentoInvocacao:
@@ -209,3 +308,6 @@ class EstadoPosicionamentoInvocacao:
         )
         if destino is not None:
             jogo._selecionar(destino)
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return

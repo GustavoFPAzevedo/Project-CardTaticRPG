@@ -28,6 +28,7 @@ def main() -> None:
             pygame.display.flip()
             clock.tick(60)
             entrada.avancar_frame()
+            interface_jogo.avancar_frame_turno()
 
     pygame.quit()
 

@@ -65,6 +65,19 @@ class contador_energias(entidades):
         self.componente_grafico.desenhar_entidade(tela, self)
 
 
+class fim_turno(entidades):
+    def __init__(self, x: int, y: int, tamanho: tuple[int, int]) -> None:
+        super().__init__(x, y, tamanho)
+
+    def desenhar(self, tela: pygame.Surface) -> None:
+        pygame.draw.rect(
+            tela,
+            (78, 94, 74),
+            pygame.Rect(self.x, self.y, *self.tamanho),
+            border_radius=max(1, round(self.tamanho[0] * 0.08)),
+        )
+
+
 class mapa(entidades):
     def __init__(
         self,

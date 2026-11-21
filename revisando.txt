@@ -1,28 +1,5 @@
-preciso fazer o colisor entre o mapa e as cartas da mão, 
-pra quando soltar a carta na célula ajustar e pedir confirmação da posição, 
-se negar a carta volta pra mão
+Mais de 1 batalha está acontecendo por carta na fase de batalha
+Energias estão saindo da tela
+Oponente ainda é scriptado
 
-será possível também só clicar na carta e ela vai ficar selecionada, 
-então é só clicar na posição do mapa e vai pedir a confirmação de posição,
-se negar a carta vai pra mão
-
-
-
-O que se move, mudade de estado ou reage a algo?
-    personagem (somente em 1 ponto do jogo), cartas, campo (câmera se desloca)
-
-O que cada classe sabe sobre sí - suas propriedades?
-
-O que cada uma faz a cada quadro - seus comportamentos?
-
-O que colide com o que - a reação é igual para todos?
-
-Um aciona ou lê a outra direto, ou por um terceiro?
-
-Algo parece entidade mas não se atualiza por si só?
-
-Duas coisas repetem o mesmo comportamento?
-
-Duvidas pros professores:
-    Como dividir os arquivos do jogo? uma classe por arquivo? um grupo por arquivo?
     

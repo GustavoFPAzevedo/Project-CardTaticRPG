@@ -18,6 +18,7 @@ class invocação(entidades):
     ) -> None:
         super().__init__(x, y, tamanho, sprite)
         self.hp = hp
+        self.hp_atual = hp
         self.movimento = movimento
         self.ataque = ataque
         self.defesa = defesa

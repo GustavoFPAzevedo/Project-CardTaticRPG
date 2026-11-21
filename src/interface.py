@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import heapq
 import math
+import random
+from typing import Literal
 
 import pygame
 
@@ -17,15 +19,20 @@ from src.elementos_interface import (
     baralho,
     celula_mapa,
     contador_energias,
+    fim_turno,
     mao,
     mapa,
 )
 from src.estados_interface import (
     EstadoInterface,
-    EstadoPartida,
+    EstadoBatalha,
     EstadoPosicionamento,
     EstadoPosicionamentoInvocacao,
+    EstadoTurnoJogador,
+    EstadoTurnoOponente,
 )
+
+EstadoPartida = EstadoTurnoJogador
 from src.entidades import entidades
 from src.invocação import invocação
 
@@ -70,7 +77,17 @@ class interface:
         self.mao_jogador = mao(0, 0, (0, 0))
         self.energia_oponente = contador_energias(0, 0, (0, 0))
         self.energia_jogador = contador_energias(0, 0, (0, 0))
-        self.energia_jogador.energia_atual = 2
+        self.energia_oponente.energia_maxima = 10
+        self.energia_jogador.energia_maxima = 10
+        self.energia_jogador.energia_atual = 10
+        self.invocacoes_jogador: set[invocação] = set()
+        self.invocacoes_oponente: set[invocação] = set()
+        self.batalha_atacante: invocação | None = None
+        self.batalha_receptor: invocação | None = None
+        self.fim_turno = fim_turno(0, 0, (1, 1))
+        self.turno_atual = 0
+        self.posicao_feiticeira_oponente: celula_mapa | None = None
+        self.primeiro_turno_oponente_executado = False
         quantidade_celulas = self.colunas_mapa * self.linhas_mapa
         self.mapa_jogo = mapa(
             0,
@@ -104,7 +121,9 @@ class interface:
         self.selecao_ui: entidades | None = None
         self.selecao_atual.selecionado = True
         self.estado_posicionamento = EstadoPosicionamento()
-        self.estado_partida = EstadoPartida()
+        self.estado_turno_jogador = EstadoTurnoJogador()
+        self.estado_turno_oponente = EstadoTurnoOponente(primeiro_turno=False)
+        self.estado_partida = self.estado_turno_jogador
         self.estado_atual: EstadoInterface = self.estado_posicionamento
         self.posicao_feiticeira: celula_mapa | None = None
         self.atualizar_tamanho((1366, 768))
@@ -157,6 +176,12 @@ class interface:
                 self.tamanho_proporcional_mao_jogador[1] * altura,
             ),
             (45, 48, 63),
+        )
+        self._definir_geometria(
+            self.fim_turno,
+            (0.985 * largura - 0.065 * largura, 0.835 * altura),
+            (0.065 * largura, 0.10 * altura),
+            (78, 94, 74),
         )
         self._definir_geometria(
             self.energia_oponente,
@@ -551,10 +576,253 @@ class interface:
 
         indice = celula.linha * self.colunas_mapa + celula.coluna
         self.mapa_jogo.grid_cartas[indice] = carta
+        self.invocacoes_jogador.add(carta)
         self._remover_carta_da_mao(carta, self.mao_jogador)
         self.estado_atual = self.estado_partida
         self._selecionar(celula)
         self._restaurar_foco_apos_posicionamento()
+
+    def _celula_livre(self, linha: int, coluna: int) -> bool:
+        if not self._coordenadas_no_mapa(linha, coluna):
+            return False
+        indice = linha * self.colunas_mapa + coluna
+        return (
+            self.mapa_jogo.grid_atributos[indice] == "campo"
+            and not self.mapa_jogo.grid_cartas[indice]
+        )
+
+    def _preparar_posicionamento_inicial_oponente(self) -> None:
+        self.posicao_feiticeira_oponente = self.celulas_mapa[
+            2 * self.colunas_mapa + 14
+        ]
+        self._selecionar(self.posicao_feiticeira_oponente)
+
+    def _preparar_etapa_oponente(self, etapa: int) -> None:
+        feiticeira = self.posicao_feiticeira_oponente
+        if etapa == 0:
+            if self.mao_oponente.cartas:
+                self._selecionar(self.mao_oponente.cartas[0])
+            elif feiticeira is not None:
+                self._selecionar(feiticeira)
+        elif etapa == 1:
+            self._selecionar(self.baralho_oponente)
+        elif etapa == 2 and feiticeira is not None:
+            direita = self.celulas_mapa[
+                feiticeira.linha * self.colunas_mapa
+                + feiticeira.coluna
+                + 1
+            ]
+            self._selecionar(direita)
+        elif etapa == 3 and feiticeira is not None:
+            self._selecionar(feiticeira)
+
+    def _executar_etapa_oponente(self, etapa: int) -> None:
+        if not self.primeiro_turno_oponente_executado:
+            if etapa == 0:
+                feiticeira = self.posicao_feiticeira_oponente
+                if feiticeira is not None and self.mao_oponente.cartas:
+                    carta = self.mao_oponente.cartas[0]
+                    esquerda = self.celulas_mapa[
+                        feiticeira.linha * self.colunas_mapa
+                        + feiticeira.coluna
+                        - 1
+                    ]
+                    if isinstance(carta, invocação) and self._celula_livre(
+                        esquerda.linha,
+                        esquerda.coluna,
+                    ):
+                        self._remover_carta_da_mao(carta, self.mao_oponente)
+                        indice = esquerda.linha * self.colunas_mapa + esquerda.coluna
+                        self.mapa_jogo.grid_cartas[indice] = carta
+                        self.invocacoes_oponente.add(carta)
+                        self._selecionar(esquerda)
+                return
+
+            if etapa == 1:
+                carta = self.baralho_oponente.comprar_carta(
+                    self.mao_oponente
+                )
+                if carta is not None:
+                    self._posicionar_cartas(self.mao_oponente, 0.42, 0.52)
+                    self._selecionar(carta)
+                return
+
+            if etapa == 2:
+                feiticeira = self.posicao_feiticeira_oponente
+                if feiticeira is not None and self.mao_oponente.cartas:
+                    carta = self.mao_oponente.cartas[-1]
+                    direita = self.celulas_mapa[
+                        feiticeira.linha * self.colunas_mapa
+                        + feiticeira.coluna
+                        + 1
+                    ]
+                    if isinstance(carta, invocação) and self._celula_livre(
+                        direita.linha,
+                        direita.coluna,
+                    ):
+                        self._remover_carta_da_mao(carta, self.mao_oponente)
+                        indice = direita.linha * self.colunas_mapa + direita.coluna
+                        self.mapa_jogo.grid_cartas[indice] = carta
+                        self.invocacoes_oponente.add(carta)
+                        self._selecionar(direita)
+                return
+
+            if etapa == 3:
+                self.primeiro_turno_oponente_executado = True
+
+    def _iniciar_turno_oponente(self, primeiro_turno: bool = False) -> None:
+        self.turno_atual += 1
+        self.energia_oponente.energia_atual = min(
+            self.energia_oponente.energia_maxima,
+            self.energia_oponente.energia_atual + 5,
+        )
+        self.ui_visivel = False
+        self.foco_ui = False
+        self.estado_turno_oponente = EstadoTurnoOponente(primeiro_turno)
+        self.estado_atual = self.estado_turno_oponente
+        if primeiro_turno:
+            self._preparar_etapa_oponente(0)
+        else:
+            self._preparar_etapa_oponente(3)
+
+    def _coordenadas_da_invocacao(
+        self,
+        carta: invocação,
+    ) -> tuple[int, int] | None:
+        for linha in range(self.linhas_mapa):
+            for coluna in range(self.colunas_mapa):
+                indice = linha * self.colunas_mapa + coluna
+                if self.mapa_jogo.grid_cartas[indice] is carta:
+                    return linha, coluna
+        return None
+
+    def _alvos_laterais(
+        self,
+        atacante: invocação,
+        adversarios: set[invocação],
+    ) -> list[invocação]:
+        coordenadas = self._coordenadas_da_invocacao(atacante)
+        if coordenadas is None:
+            return []
+
+        linha, coluna = coordenadas
+        alvos: list[invocação] = []
+        for linha_alvo, coluna_alvo in (
+            (linha - 1, coluna),
+            (linha + 1, coluna),
+            (linha, coluna - 1),
+            (linha, coluna + 1),
+        ):
+            if not self._coordenadas_no_mapa(linha_alvo, coluna_alvo):
+                continue
+            indice = linha_alvo * self.colunas_mapa + coluna_alvo
+            carta = self.mapa_jogo.grid_cartas[indice]
+            if isinstance(carta, invocação) and carta in adversarios:
+                alvos.append(carta)
+        return alvos
+
+    def _eliminar_invocacao(self, carta: invocação) -> None:
+        coordenadas = self._coordenadas_da_invocacao(carta)
+        if coordenadas is not None:
+            linha, coluna = coordenadas
+            indice = linha * self.colunas_mapa + coluna
+            self.mapa_jogo.grid_cartas[indice] = ""
+        self.invocacoes_jogador.discard(carta)
+        self.invocacoes_oponente.discard(carta)
+
+    def _preparar_proxima_batalha(
+        self,
+        dono: Literal["jogador", "oponente"],
+    ) -> bool:
+        if dono == "jogador":
+            atacantes = self.invocacoes_jogador
+            adversarios = self.invocacoes_oponente
+        else:
+            atacantes = self.invocacoes_oponente
+            adversarios = self.invocacoes_jogador
+
+        for linha in range(self.linhas_mapa):
+            for coluna in range(self.colunas_mapa):
+                indice = linha * self.colunas_mapa + coluna
+                carta = self.mapa_jogo.grid_cartas[indice]
+                if not isinstance(carta, invocação) or carta not in atacantes:
+                    continue
+                alvos = self._alvos_laterais(carta, adversarios)
+                if not alvos:
+                    continue
+                receptor = random.choice(alvos)
+                self.batalha_atacante = carta
+                self.batalha_receptor = receptor
+                self._selecionar(carta)
+                return True
+
+        self.batalha_atacante = None
+        self.batalha_receptor = None
+        return False
+
+    def _executar_batalha_preparada(self) -> None:
+        atacante = self.batalha_atacante
+        receptor = self.batalha_receptor
+        if atacante is None or receptor is None:
+            return
+
+        dano = max(0, atacante.ataque - receptor.defesa)
+        receptor.hp_atual = max(0, receptor.hp_atual - dano)
+        if receptor.hp_atual <= 0:
+            self._selecionar(receptor)
+            self._eliminar_invocacao(receptor)
+            self.batalha_receptor = None
+            self._selecionar(atacante)
+            return
+
+        contra_dano = max(0, receptor.ataque - atacante.defesa)
+        atacante.hp_atual = max(0, atacante.hp_atual - contra_dano)
+        if atacante.hp_atual <= 0:
+            self._selecionar(atacante)
+            self._eliminar_invocacao(atacante)
+            self.batalha_atacante = None
+            return
+        self._selecionar(receptor)
+
+    def _finalizar_fase_batalha(
+        self,
+        dono: Literal["jogador", "oponente"],
+    ) -> None:
+        self.batalha_atacante = None
+        self.batalha_receptor = None
+        if dono == "jogador":
+            self._iniciar_turno_oponente(
+                primeiro_turno=not self.primeiro_turno_oponente_executado,
+            )
+        else:
+            self.energia_jogador.energia_atual = min(
+                self.energia_jogador.energia_maxima,
+                self.energia_jogador.energia_atual + 5,
+            )
+            self.turno_atual += 1
+            self.estado_atual = self.estado_turno_jogador
+            self.estado_partida = self.estado_turno_jogador
+            self.ui_visivel = True
+            self.foco_ui = False
+            if self.posicao_feiticeira is not None:
+                self._selecionar(self.posicao_feiticeira)
+
+    def _iniciar_fase_batalha(
+        self,
+        dono: Literal["jogador", "oponente"],
+    ) -> None:
+        self.ui_visivel = False
+        self.foco_ui = False
+        self.estado_atual = EstadoBatalha(dono)
+
+    def _encerrar_turno_oponente(self) -> None:
+        self._iniciar_fase_batalha("oponente")
+
+    def _encerrar_turno_jogador(self) -> None:
+        self._iniciar_fase_batalha("jogador")
+
+    def avancar_frame_turno(self) -> None:
+        self.estado_atual.avancar_frame(self)
 
     def _processar_tecla_partida(self, tecla: int) -> None:
         if tecla == pygame.K_TAB:
@@ -563,7 +831,9 @@ class interface:
 
         if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self.componente_brilho.ativar()
-            if (
+            if self.selecao_atual is self.fim_turno:
+                self._encerrar_turno_jogador()
+            elif (
                 isinstance(self.selecao_atual, invocação)
                 and self.selecao_atual in self.mao_jogador.cartas
             ):
@@ -607,7 +877,11 @@ class interface:
         origem_y = self.selecao_atual.y + self.selecao_atual.tamanho[1] / 2
         candidatos: list[tuple[float, entidades]] = []
 
-        itens_ui = [self.baralho_jogador, *self.mao_jogador.cartas]
+        itens_ui = [
+            self.baralho_jogador,
+            *self.mao_jogador.cartas,
+            self.fim_turno,
+        ]
         for item in itens_ui:
             if item is self.selecao_atual:
                 continue
@@ -730,6 +1004,7 @@ class interface:
             self.selecao_atual if isinstance(self.selecao_atual, celula_mapa) else None,
             self.posicao_feiticeira,
             celulas_validas,
+            self.posicao_feiticeira_oponente,
         )
         if self.ui_visivel:
             self.componente_maos.desenhar(
@@ -749,6 +1024,10 @@ class interface:
                 self.cartas_mao_jogador_reveladas,
                 self.deslocamento_titulo_mao_jogador,
             )
+            self.componente_recursos.desenhar_fim_turno(
+                tela,
+                self.fim_turno,
+            )
         self.componente_recursos.desenhar_energias(
             tela,
             (
@@ -756,6 +1035,10 @@ class interface:
                 (self.energia_jogador, "Sua energia"),
             ),
             self.tamanho_tela,
+        )
+        self.componente_recursos.desenhar_turno(
+            tela,
+            self.turno_atual,
         )
         self.componente_brilho.desenhar(
             tela,

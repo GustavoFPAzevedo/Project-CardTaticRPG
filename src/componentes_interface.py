@@ -85,7 +85,7 @@ class ComponenteMaos:
                 if isinstance(carta, invocação):
                     dados_carta = (
                         carta.nomeDaCarta,
-                        f"HP {carta.hp}",
+                        f"HP {carta.hp_atual}",
                         f"Ataque {carta.ataque}",
                         f"Defesa {carta.defesa}",
                         f"Movimento {carta.movimento}",
@@ -149,7 +149,7 @@ class ComponenteRecursos:
                 contador.x + margem,
                 contador.y + margem,
             )
-            quantidade_bolas = 6
+            quantidade_bolas = contador.energia_maxima
             largura_bolas = quantidade_bolas * diametro + (quantidade_bolas - 1) * espaco
             inicio_x = round(
                 contador.x + (contador.tamanho[0] - largura_bolas) / 2
@@ -196,6 +196,56 @@ class ComponenteRecursos:
             baralho.y + baralho.tamanho[1] * 0.57,
         )
 
+    def desenhar_fim_turno(
+        self,
+        tela: pygame.Surface,
+        fim_turno: entidades,
+    ) -> None:
+        pygame.draw.rect(
+            tela,
+            (78, 94, 74),
+            pygame.Rect(fim_turno.x, fim_turno.y, *fim_turno.tamanho),
+            border_radius=max(1, round(fim_turno.tamanho[0] * 0.08)),
+        )
+        if fim_turno.selecionado:
+            pygame.draw.rect(
+                tela,
+                (255, 255, 0),
+                pygame.Rect(
+                    fim_turno.x,
+                    fim_turno.y,
+                    *fim_turno.tamanho,
+                ),
+                max(2, round(tela.get_width() * 0.003)),
+            )
+        self.texto.desenhar(
+            tela,
+            "Batalhar",
+            fim_turno.x + fim_turno.tamanho[0] * 0.22,
+            fim_turno.y + fim_turno.tamanho[1] * 0.32,
+        )
+        self.texto.desenhar(
+            tela,
+            "Turno",
+            fim_turno.x + fim_turno.tamanho[0] * 0.12,
+            fim_turno.y + fim_turno.tamanho[1] * 0.52,
+            True,
+        )
+
+    def desenhar_turno(
+        self,
+        tela: pygame.Surface,
+        turno: int,
+    ) -> None:
+        texto = f"Turno {turno}"
+        superficie = self.texto.fonte.render(
+            texto,
+            True,
+            (235, 237, 242),
+        )
+        x = (tela.get_width() - superficie.get_width()) // 2
+        tela.blit(superficie, (x, round(tela.get_height() * 0.025)))
+
 
 class ComponenteMapa:
     def __init__(self, texto: ComponenteTexto) -> None:
@@ -213,6 +263,7 @@ class ComponenteMapa:
         celula_selecionada: celula_mapa | None = None,
         celula_feiticeira: celula_mapa | None = None,
         celulas_validas: set[tuple[int, int]] | None = None,
+        celula_feiticeira_oponente: celula_mapa | None = None,
     ) -> None:
         pygame.draw.rect(
             tela,
@@ -255,7 +306,7 @@ class ComponenteMapa:
                 if isinstance(carta, invocação):
                     dados_carta = (
                         carta.nomeDaCarta,
-                        f"HP {carta.hp}",
+                        f"HP {carta.hp_atual}",
                         f"Ataque {carta.ataque}",
                         f"Defesa {carta.defesa}",
                         f"Movimento {carta.movimento}",
@@ -304,6 +355,22 @@ class ComponenteMapa:
                 tela,
                 (243, 207, 166),
                 (centro_x, centro_y + raio // 2),
+                raio,
+            )
+        if celula_feiticeira_oponente is not None:
+            centro_x = (
+                celula_feiticeira_oponente.x
+                + celula_feiticeira_oponente.tamanho[0] // 2
+            )
+            centro_y = (
+                celula_feiticeira_oponente.y
+                + celula_feiticeira_oponente.tamanho[1] // 2
+            )
+            raio = max(4, min(celula_feiticeira_oponente.tamanho) // 8)
+            pygame.draw.circle(
+                tela,
+                (170, 76, 76),
+                (centro_x, centro_y),
                 raio,
             )
         self.texto.desenhar(
