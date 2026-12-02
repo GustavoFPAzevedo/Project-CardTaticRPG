@@ -28,6 +28,7 @@ from src.estados_interface import (
     EstadoBatalha,
     EstadoPosicionamento,
     EstadoPosicionamentoInvocacao,
+    EstadoResultadoPartida,
     EstadoTurnoJogador,
     EstadoTurnoOponente,
 )
@@ -35,6 +36,7 @@ from src.estados_interface import (
 EstadoPartida = EstadoTurnoJogador
 from src.entidades import entidades
 from src.invocação import invocação
+from src.torre import torre
 
 
 class interface:
@@ -84,6 +86,8 @@ class interface:
         self.invocacoes_oponente: set[invocação] = set()
         self.batalha_atacante: invocação | None = None
         self.batalha_receptor: invocação | None = None
+        self.torre_jogador: torre | None = None
+        self.torre_oponente: torre | None = None
         self.fim_turno = fim_turno(0, 0, (1, 1))
         self.turno_atual = 0
         self.posicao_feiticeira_oponente: celula_mapa | None = None
@@ -595,7 +599,28 @@ class interface:
         self.posicao_feiticeira_oponente = self.celulas_mapa[
             2 * self.colunas_mapa + 14
         ]
+        feiticeiro = torre(
+            self.posicao_feiticeira_oponente.x,
+            self.posicao_feiticeira_oponente.y,
+            self.posicao_feiticeira_oponente.tamanho,
+            "Feiticeiro",
+        )
+        self.torre_oponente = feiticeiro
+        indice = (
+            self.posicao_feiticeira_oponente.linha * self.colunas_mapa
+            + self.posicao_feiticeira_oponente.coluna
+        )
+        self.mapa_jogo.grid_cartas[indice] = feiticeiro
+        self.invocacoes_oponente.add(feiticeiro)
         self._selecionar(self.posicao_feiticeira_oponente)
+
+    def _colocar_feiticeira_jogador(self, celula: celula_mapa) -> None:
+        feiticeira = torre(celula.x, celula.y, celula.tamanho, "Feiticeira")
+        self.torre_jogador = feiticeira
+        self.posicao_feiticeira = celula
+        indice = celula.linha * self.colunas_mapa + celula.coluna
+        self.mapa_jogo.grid_cartas[indice] = feiticeira
+        self.invocacoes_jogador.add(feiticeira)
 
     def _preparar_etapa_oponente(self, etapa: int) -> None:
         feiticeira = self.posicao_feiticeira_oponente
@@ -729,10 +754,17 @@ class interface:
             self.mapa_jogo.grid_cartas[indice] = ""
         self.invocacoes_jogador.discard(carta)
         self.invocacoes_oponente.discard(carta)
+        if carta is self.torre_jogador:
+            self.posicao_feiticeira = None
+            self.estado_atual = EstadoResultadoPartida("Derrota")
+        elif carta is self.torre_oponente:
+            self.posicao_feiticeira_oponente = None
+            self.estado_atual = EstadoResultadoPartida("Vitória")
 
     def _preparar_proxima_batalha(
         self,
         dono: Literal["jogador", "oponente"],
+        atacantes_processados: set[invocação],
     ) -> bool:
         if dono == "jogador":
             atacantes = self.invocacoes_jogador
@@ -745,7 +777,11 @@ class interface:
             for coluna in range(self.colunas_mapa):
                 indice = linha * self.colunas_mapa + coluna
                 carta = self.mapa_jogo.grid_cartas[indice]
-                if not isinstance(carta, invocação) or carta not in atacantes:
+                if (
+                    not isinstance(carta, invocação)
+                    or carta not in atacantes
+                    or carta in atacantes_processados
+                ):
                     continue
                 alvos = self._alvos_laterais(carta, adversarios)
                 if not alvos:
@@ -753,6 +789,7 @@ class interface:
                 receptor = random.choice(alvos)
                 self.batalha_atacante = carta
                 self.batalha_receptor = receptor
+                atacantes_processados.add(carta)
                 self._selecionar(carta)
                 return True
 
@@ -760,11 +797,11 @@ class interface:
         self.batalha_receptor = None
         return False
 
-    def _executar_batalha_preparada(self) -> None:
+    def _executar_ataque_inicial(self) -> bool:
         atacante = self.batalha_atacante
         receptor = self.batalha_receptor
         if atacante is None or receptor is None:
-            return
+            return False
 
         dano = max(0, atacante.ataque - receptor.defesa)
         receptor.hp_atual = max(0, receptor.hp_atual - dano)
@@ -773,6 +810,15 @@ class interface:
             self._eliminar_invocacao(receptor)
             self.batalha_receptor = None
             self._selecionar(atacante)
+            return False
+
+        self._selecionar(receptor)
+        return True
+
+    def _executar_contra_ataque(self) -> None:
+        atacante = self.batalha_atacante
+        receptor = self.batalha_receptor
+        if atacante is None or receptor is None or receptor.hp_atual <= 0:
             return
 
         contra_dano = max(0, receptor.ataque - atacante.defesa)
@@ -1002,9 +1048,7 @@ class interface:
             self.tamanho_celula_mapa,
             (self.deslocamento_camera_x, self.deslocamento_camera_y),
             self.selecao_atual if isinstance(self.selecao_atual, celula_mapa) else None,
-            self.posicao_feiticeira,
             celulas_validas,
-            self.posicao_feiticeira_oponente,
         )
         if self.ui_visivel:
             self.componente_maos.desenhar(
@@ -1045,3 +1089,17 @@ class interface:
             self.selecao_atual,
             self.tamanho_tela,
         )
+        if isinstance(self.estado_atual, EstadoResultadoPartida):
+            sobreposicao = pygame.Surface(self.tamanho_tela, pygame.SRCALPHA)
+            sobreposicao.fill((12, 14, 20, 190))
+            tela.blit(sobreposicao, (0, 0))
+            resultado = self.estado_atual.resultado
+            largura_texto, altura_texto = self.componente_texto.fonte.size(
+                resultado
+            )
+            self.componente_texto.desenhar(
+                tela,
+                resultado,
+                (self.tamanho_tela[0] - largura_texto) / 2,
+                (self.tamanho_tela[1] - altura_texto) / 2,
+            )

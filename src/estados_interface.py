@@ -39,6 +39,8 @@ class ControladorInterface(Protocol):
 
     def _distribuir_maos_iniciais(self) -> None: ...
 
+    def _colocar_feiticeira_jogador(self, celula: celula_mapa) -> None: ...
+
     def _confirmar_posicionamento_invocacao(
         self,
         carta: invocação,
@@ -72,9 +74,15 @@ class ControladorInterface(Protocol):
 
     def _executar_etapa_oponente(self, etapa: int) -> None: ...
 
-    def _preparar_proxima_batalha(self, dono: Literal["jogador", "oponente"]) -> bool: ...
+    def _preparar_proxima_batalha(
+        self,
+        dono: Literal["jogador", "oponente"],
+        atacantes_processados: set[invocação],
+    ) -> bool: ...
 
-    def _executar_batalha_preparada(self) -> None: ...
+    def _executar_ataque_inicial(self) -> bool: ...
+
+    def _executar_contra_ataque(self) -> None: ...
 
     def _finalizar_fase_batalha(self, dono: Literal["jogador", "oponente"]) -> None: ...
 
@@ -113,7 +121,7 @@ class EstadoPosicionamento:
         if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
             celula = jogo.selecao_atual
             if jogo._celula_valida(celula.linha, celula.coluna):
-                jogo.posicao_feiticeira = celula
+                jogo._colocar_feiticeira_jogador(celula)
                 jogo._distribuir_maos_iniciais()
                 jogo.turno_atual = 1
                 jogo._preparar_posicionamento_inicial_oponente()
@@ -159,6 +167,17 @@ class EstadoTurnoJogador:
 EstadoPartida = EstadoTurnoJogador
 
 
+class EstadoResultadoPartida:
+    def __init__(self, resultado: Literal["Vitória", "Derrota"]) -> None:
+        self.resultado = resultado
+
+    def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        return
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return
+
+
 class EstadoTurnoOponente:
     def __init__(self, primeiro_turno: bool) -> None:
         self.primeiro_turno = primeiro_turno
@@ -192,8 +211,11 @@ class EstadoTurnoOponente:
 
 
 class EstadoBatalha:
+    intervalo_contra_ataque = 30
+
     def __init__(self, dono: Literal["jogador", "oponente"]) -> None:
         self.dono = dono
+        self.atacantes_processados: set[invocação] = set()
         self.fase = "preparacao"
         self.quadros_decorridos = 0
         self.intervalo_acao = 60
@@ -203,19 +225,34 @@ class EstadoBatalha:
 
     def avancar_frame(self, jogo: ControladorInterface) -> None:
         self.quadros_decorridos += 1
-        if self.quadros_decorridos < self.intervalo_acao:
+        intervalo = (
+            self.intervalo_contra_ataque
+            if self.fase == "contra_ataque"
+            else self.intervalo_acao
+        )
+        if self.quadros_decorridos < intervalo:
             return
 
         self.quadros_decorridos = 0
         if self.fase == "preparacao":
-            if not jogo._preparar_proxima_batalha(self.dono):
+            if not jogo._preparar_proxima_batalha(
+                self.dono,
+                self.atacantes_processados,
+            ):
                 jogo._finalizar_fase_batalha(self.dono)
                 return
             self.fase = "ataque"
             return
 
         if self.fase == "ataque":
-            jogo._executar_batalha_preparada()
+            if jogo._executar_ataque_inicial():
+                self.fase = "contra_ataque"
+            else:
+                self.fase = "observacao"
+            return
+
+        if self.fase == "contra_ataque":
+            jogo._executar_contra_ataque()
             self.fase = "observacao"
             return
 

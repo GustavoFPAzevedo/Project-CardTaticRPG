@@ -147,19 +147,34 @@ class ComponenteRecursos:
                 tela,
                 titulo,
                 contador.x + margem,
-                contador.y + margem,
+                contador.y + round(contador.tamanho[1] * 0.04),
             )
             quantidade_bolas = contador.energia_maxima
-            largura_bolas = quantidade_bolas * diametro + (quantidade_bolas - 1) * espaco
+            colunas_bolas = 5
+            linhas_bolas = max(
+                1,
+                (quantidade_bolas + colunas_bolas - 1) // colunas_bolas,
+            )
+            largura_bolas = (
+                colunas_bolas * diametro + (colunas_bolas - 1) * espaco
+            )
+            altura_bolas = (
+                linhas_bolas * diametro + (linhas_bolas - 1) * espaco
+            )
             inicio_x = round(
                 contador.x + (contador.tamanho[0] - largura_bolas) / 2
             )
-            y = round(contador.y + contador.tamanho[1] * 0.58 - diametro / 2)
+            margem_inferior = round(contador.tamanho[1] * 0.04)
+            inicio_y = (
+                contador.y + contador.tamanho[1] - margem_inferior - altura_bolas
+            )
             energia_atual = max(0, min(contador.energia_atual, quantidade_bolas))
             for indice in range(quantidade_bolas):
+                coluna = indice % colunas_bolas
+                linha = indice // colunas_bolas
                 retangulo = pygame.Rect(
-                    inicio_x + indice * (diametro + espaco),
-                    y,
+                    inicio_x + coluna * (diametro + espaco),
+                    inicio_y + linha * (diametro + espaco),
                     diametro,
                     diametro,
                 )
@@ -261,9 +276,7 @@ class ComponenteMapa:
         tamanho_celula: int,
         deslocamento_camera: tuple[int, int],
         celula_selecionada: celula_mapa | None = None,
-        celula_feiticeira: celula_mapa | None = None,
         celulas_validas: set[tuple[int, int]] | None = None,
-        celula_feiticeira_oponente: celula_mapa | None = None,
     ) -> None:
         pygame.draw.rect(
             tela,
@@ -331,48 +344,6 @@ class ComponenteMapa:
                         max(2, round(tamanho_tela[0] * 0.003)),
                     )
 
-        if celula_feiticeira is not None:
-            centro_x = celula_feiticeira.x + celula_feiticeira.tamanho[0] // 2
-            centro_y = celula_feiticeira.y + celula_feiticeira.tamanho[1] // 2
-            raio = max(4, min(celula_feiticeira.tamanho) // 8)
-            pygame.draw.polygon(
-                tela,
-                (126, 73, 170),
-                (
-                    (centro_x, centro_y - 2 * raio),
-                    (centro_x - 2 * raio, centro_y - raio // 2),
-                    (centro_x + 2 * raio, centro_y - raio // 2),
-                ),
-            )
-            pygame.draw.line(
-                tela,
-                (126, 73, 170),
-                (centro_x - 2 * raio, centro_y - raio // 2),
-                (centro_x + 2 * raio, centro_y - raio // 2),
-                max(2, raio // 2),
-            )
-            pygame.draw.circle(
-                tela,
-                (243, 207, 166),
-                (centro_x, centro_y + raio // 2),
-                raio,
-            )
-        if celula_feiticeira_oponente is not None:
-            centro_x = (
-                celula_feiticeira_oponente.x
-                + celula_feiticeira_oponente.tamanho[0] // 2
-            )
-            centro_y = (
-                celula_feiticeira_oponente.y
-                + celula_feiticeira_oponente.tamanho[1] // 2
-            )
-            raio = max(4, min(celula_feiticeira_oponente.tamanho) // 8)
-            pygame.draw.circle(
-                tela,
-                (170, 76, 76),
-                (centro_x, centro_y),
-                raio,
-            )
         self.texto.desenhar(
             tela,
             "Mapa",
