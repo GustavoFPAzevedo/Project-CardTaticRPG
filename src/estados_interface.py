@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 from typing import Callable, Literal, Protocol
 
 import pygame
@@ -64,15 +65,15 @@ class ControladorInterface(Protocol):
 
     def _encerrar_turno_oponente(self) -> None: ...
 
-    def _iniciar_turno_oponente(self, primeiro_turno: bool = False) -> None: ...
+    def _iniciar_turno_oponente(self) -> None: ...
 
     def avancar_frame_turno(self) -> None: ...
 
     def _preparar_posicionamento_inicial_oponente(self) -> None: ...
 
-    def _preparar_etapa_oponente(self, etapa: int) -> None: ...
+    def _preparar_etapa_oponente(self) -> bool: ...
 
-    def _executar_etapa_oponente(self, etapa: int) -> None: ...
+    def _executar_etapa_oponente(self) -> None: ...
 
     def _preparar_proxima_batalha(
         self,
@@ -178,10 +179,79 @@ class EstadoResultadoPartida:
         return
 
 
+class EstadoEstrategiaOponente:
+    estrategia: Literal["defensiva", "neutra", "ofensiva"]
+    distribuicao_compras: tuple[int, int, int]
+    distribuicao_invocacoes: tuple[int, int, int]
+    limite_combatentes: int
+    probabilidade_alvo_feiticeira: float
+    probabilidades_avanco_adicional: tuple[float, ...]
+
+    def sortear_compras(self) -> int:
+        return random.choices(
+            (1, 2, 3),
+            weights=self.distribuicao_compras,
+        )[0]
+
+    def sortear_quantidade_invocacoes(
+        self,
+        quantidade_na_mao: int,
+        combatentes_em_campo: int,
+    ) -> int:
+        if quantidade_na_mao <= 0:
+            return 0
+        if combatentes_em_campo > self.limite_combatentes:
+            return random.choice((0, 1)) if quantidade_na_mao else 0
+
+        metade = quantidade_na_mao // 2
+        sorteada = random.choices(
+            (metade, metade + 1, metade - 1),
+            weights=self.distribuicao_invocacoes,
+        )[0]
+        return min(quantidade_na_mao, max(1, sorteada))
+
+    def sortear_alvo_feiticeira(self) -> bool:
+        return random.random() < self.probabilidade_alvo_feiticeira
+
+    def sortear_avanco_adicional(self, avancos_concluidos: int) -> bool:
+        indice = avancos_concluidos - 1
+        if not 0 <= indice < len(self.probabilidades_avanco_adicional):
+            return False
+        return (
+            random.random()
+            < self.probabilidades_avanco_adicional[indice]
+        )
+
+
+class EstadoEstrategiaNeutra(EstadoEstrategiaOponente):
+    estrategia: Literal["neutra"] = "neutra"
+    distribuicao_compras = (50, 35, 15)
+    distribuicao_invocacoes = (50, 25, 25)
+    limite_combatentes = 5
+    probabilidade_alvo_feiticeira = 0.25
+    probabilidades_avanco_adicional = (0.50, 0.20)
+
+
+class EstadoEstrategiaDefensiva(EstadoEstrategiaOponente):
+    estrategia: Literal["defensiva"] = "defensiva"
+    distribuicao_compras = (60, 30, 10)
+    distribuicao_invocacoes = (30, 55, 15)
+    limite_combatentes = 4
+    probabilidade_alvo_feiticeira = 0.10
+    probabilidades_avanco_adicional = (0.10,)
+
+
+class EstadoEstrategiaOfensiva(EstadoEstrategiaOponente):
+    estrategia: Literal["ofensiva"] = "ofensiva"
+    distribuicao_compras = (45, 40, 15)
+    distribuicao_invocacoes = (40, 35, 25)
+    limite_combatentes = 6
+    probabilidade_alvo_feiticeira = 0.35
+    probabilidades_avanco_adicional = (0.60, 0.30)
+
+
 class EstadoTurnoOponente:
-    def __init__(self, primeiro_turno: bool) -> None:
-        self.primeiro_turno = primeiro_turno
-        self.etapa = 0
+    def __init__(self) -> None:
         self.fase = "preparacao"
         self.quadros_decorridos = 0
         self.intervalo_acao = 60
@@ -196,17 +266,14 @@ class EstadoTurnoOponente:
 
         self.quadros_decorridos = 0
         if self.fase == "preparacao":
-            jogo._executar_etapa_oponente(self.etapa)
+            jogo._executar_etapa_oponente()
             self.fase = "observacao"
             return
 
         if self.fase == "observacao":
-            if self.primeiro_turno:
-                self.etapa += 1
-                if self.etapa <= 3:
-                    jogo._preparar_etapa_oponente(self.etapa)
-                    self.fase = "preparacao"
-                    return
+            if jogo._preparar_etapa_oponente():
+                self.fase = "preparacao"
+                return
             jogo._encerrar_turno_oponente()
 
 

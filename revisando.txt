@@ -1,5 +1,6 @@
-Mais de 1 batalha está acontecendo por carta na fase de batalha
-Energias estão saindo da tela
-Oponente ainda é scriptado
+Consigo mover cartas do Oponente
+A mão do oponente deve ser visível quando ele sacar
+marcar invocações do oponente no campo com outra cor
+o oponente não muda de comportamento quando ele tem muitas invocações para avançar mais elas.
 
     

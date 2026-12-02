@@ -11,6 +11,9 @@ from src.elementos_interface import (
     mapa as mapa_modulo,
 )
 from src.estados_interface import (
+    EstadoEstrategiaDefensiva,
+    EstadoEstrategiaNeutra,
+    EstadoEstrategiaOfensiva,
     EstadoPartida as EstadoPartida_modulo,
     EstadoPosicionamento as EstadoPosicionamento_modulo,
     EstadoPosicionamentoInvocacao as EstadoPosicionamentoInvocacao_modulo,
@@ -97,6 +100,22 @@ class PlacementStateTests(unittest.TestCase):
         self.jogo.mapa_jogo.grid_cartas[
             linha * self.jogo.colunas_mapa + coluna
         ] = ocupante
+        return celula
+
+    def adicionar_invocacao(
+        self,
+        combatente: invocação,
+        linha: int,
+        coluna: int,
+        lado: set[invocação],
+    ) -> celula_mapa:
+        celula = self.jogo.celulas_mapa[
+            linha * self.jogo.colunas_mapa + coluna
+        ]
+        self.jogo.mapa_jogo.grid_cartas[
+            linha * self.jogo.colunas_mapa + coluna
+        ] = combatente
+        lado.add(combatente)
         return celula
 
     def test_starts_in_placement_on_first_valid_cell(self) -> None:
@@ -1145,6 +1164,172 @@ class PlacementStateTests(unittest.TestCase):
         self.assertEqual(alcançaveis, esperadas)
         self.assertNotIn((1, 5), alcançaveis)
 
+    def test_route_costs_support_other_origins_and_occupied_terminal_cells(self) -> None:
+        colunas = self.jogo.colunas_mapa
+        self.jogo.mapa_jogo.grid_atributos = [
+            "agua"
+        ] * (colunas * self.jogo.linhas_mapa)
+        self.jogo.mapa_jogo.grid_cartas = [
+            ""
+        ] * (colunas * self.jogo.linhas_mapa)
+        for coluna in range(3, 7):
+            self.jogo.mapa_jogo.grid_atributos[5 * colunas + coluna] = "campo"
+
+        origem = self.ocupar_celula(5, 3, "feiticeiro oponente")
+        destino = self.ocupar_celula(5, 5, "alvo")
+
+        custos = self.jogo._custos_movimento(
+            origem,
+            None,
+            {(destino.linha, destino.coluna)},
+        )
+
+        self.assertEqual(custos[(origem.linha, origem.coluna)], 0)
+        self.assertEqual(custos[(destino.linha, destino.coluna)], 2)
+        self.assertNotIn((5, 6), custos)
+
+    def test_opponent_advance_makes_partial_progress_toward_attack_cell(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        atacante = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Avançante",
+        )
+        alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        origem = self.adicionar_invocacao(
+            atacante,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(alvo, 10, 16, self.jogo.invocacoes_jogador)
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+        celulas_ataque = self.jogo._celulas_ataque_alvo(alvo)
+        coordenadas_ataque = {
+            (celula.linha, celula.coluna) for celula in celulas_ataque
+        }
+        distancia_inicial = min(
+            self.jogo._custos_movimento(
+                origem,
+                None,
+                coordenadas_ataque,
+            )[coordenadas]
+            for coordenadas in coordenadas_ataque
+        )
+
+        plano = self.jogo._calcular_avanco_oponente(atacante, alvo)
+
+        self.assertIsNotNone(plano)
+        destino, movimentos_restantes = plano
+        distancia_restante = min(
+            self.jogo._custos_movimento(
+                destino,
+                None,
+                coordenadas_ataque,
+            )[coordenadas]
+            for coordenadas in coordenadas_ataque
+        )
+        self.assertLess(distancia_restante, distancia_inicial)
+        self.assertGreater(
+            abs(destino.linha - 10) + abs(destino.coluna - 16),
+            1,
+        )
+        self.assertEqual(movimentos_restantes, distancia_inicial)
+
+    def test_opponent_advance_is_rejected_when_no_move_reduces_distance(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        atacante = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Preso",
+        )
+        alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(
+            atacante,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(alvo, 10, 16, self.jogo.invocacoes_jogador)
+        for linha in range(9, 12):
+            for coluna in range(9, 12):
+                if (linha, coluna) != (10, 10):
+                    self.jogo.mapa_jogo.grid_atributos[
+                        linha * self.jogo.colunas_mapa + coluna
+                    ] = "agua"
+
+        self.assertIsNone(self.jogo._calcular_avanco_oponente(atacante, alvo))
+        indice_origem = 10 * self.jogo.colunas_mapa + 10
+        self.jogo.energia_oponente.energia_atual = 5
+        self.jogo._executar_avanco_oponente(atacante, alvo)
+        self.assertEqual(self.jogo.energia_oponente.energia_atual, 5)
+        self.assertIs(self.jogo.mapa_jogo.grid_cartas[indice_origem], atacante)
+
+    def test_opponent_advance_is_rejected_when_attack_cells_are_blocked(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        atacante = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Atacante",
+        )
+        alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(
+            atacante,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(alvo, 10, 16, self.jogo.invocacoes_jogador)
+        for linha, coluna in ((9, 16), (11, 16), (10, 15), (10, 17)):
+            self.ocupar_celula(linha, coluna, "bloqueio")
+
+        self.assertIsNone(self.jogo._calcular_avanco_oponente(atacante, alvo))
+        self.jogo.energia_oponente.energia_atual = 5
+        self.jogo._executar_avanco_oponente(atacante, alvo)
+        self.assertEqual(self.jogo.energia_oponente.energia_atual, 5)
+
+    def test_opponent_advance_revalidates_destination_after_field_changes(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        atacante = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Avançante",
+        )
+        alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(
+            atacante,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(alvo, 10, 16, self.jogo.invocacoes_jogador)
+        self.jogo.alvos_observados_oponente[atacante] = alvo
+
+        primeiro_plano = self.jogo._calcular_avanco_oponente(atacante, alvo)
+        self.assertIsNotNone(primeiro_plano)
+        primeiro_destino = primeiro_plano[0]
+        self.jogo.mapa_jogo.grid_cartas[
+            primeiro_destino.linha * self.jogo.colunas_mapa
+            + primeiro_destino.coluna
+        ] = "obstaculo"
+
+        segundo_plano = self.jogo._calcular_avanco_oponente(atacante, alvo)
+
+        self.assertIsNotNone(segundo_plano)
+        self.assertNotEqual(segundo_plano[0], primeiro_destino)
+        self.assertIs(
+            self.jogo._obter_alvo_observado_oponente(atacante),
+            alvo,
+        )
+
     def test_movement_path_is_blocked_by_water_or_occupied_cells(self) -> None:
         origem = self.ocupar_celula(2, 2, "carta")
         obstaculo_indice = 2 * self.jogo.colunas_mapa + 3
@@ -1501,43 +1686,467 @@ class PlacementStateTests(unittest.TestCase):
             self.assertLessEqual(chamada[2] + largura_texto, celula.x + celula.tamanho[0])
             self.assertLessEqual(chamada[3] + altura_texto, celula.y + celula.tamanho[1])
 
-    def test_first_opponent_turn_places_scripted_cards_and_end(self) -> None:
-        self.jogo.processar_tecla(pygame.K_RETURN)
-        self.jogo._selecionar(self.jogo.fim_turno)
-        self.jogo.processar_tecla(pygame.K_RETURN)
-        self.jogo._finalizar_fase_batalha("jogador")
+    def test_strategy_states_use_the_configured_distributions_and_limits(self) -> None:
+        for strategy_type, purchase_weights, invocation_weights in (
+            (EstadoEstrategiaNeutra, (50, 35, 15), (50, 25, 25)),
+            (EstadoEstrategiaDefensiva, (60, 30, 10), (30, 55, 15)),
+            (EstadoEstrategiaOfensiva, (45, 40, 15), (40, 35, 25)),
+        ):
+            with self.subTest(strategy=strategy_type.__name__):
+                strategy = strategy_type()
+                with patch(
+                    "src.estados_interface.random.choices",
+                    return_value=[2],
+                ) as choose:
+                    self.assertEqual(strategy.sortear_compras(), 2)
+                choose.assert_called_once_with(
+                    (1, 2, 3),
+                    weights=purchase_weights,
+                )
 
+                with patch(
+                    "src.estados_interface.random.choices",
+                    return_value=[3],
+                ) as choose:
+                    quantidade = strategy.sortear_quantidade_invocacoes(4, 1)
+                self.assertEqual(quantidade, 3)
+                choose.assert_called_once_with(
+                    (2, 3, 1),
+                    weights=invocation_weights,
+                )
+
+                with patch(
+                    "src.estados_interface.random.choice",
+                    return_value=1,
+                ) as choose:
+                    self.assertEqual(
+                        strategy.sortear_quantidade_invocacoes(
+                            4,
+                            strategy.limite_combatentes + 1,
+                        ),
+                        1,
+                    )
+                choose.assert_called_once_with((0, 1))
+
+    def test_strategy_target_and_extra_advance_probabilities(self) -> None:
+        neutra = EstadoEstrategiaNeutra()
+        defensiva = EstadoEstrategiaDefensiva()
+        ofensiva = EstadoEstrategiaOfensiva()
+        with patch("src.estados_interface.random.random", return_value=0.30):
+            self.assertFalse(neutra.sortear_alvo_feiticeira())
+            self.assertFalse(defensiva.sortear_alvo_feiticeira())
+            self.assertTrue(ofensiva.sortear_alvo_feiticeira())
+            self.assertTrue(neutra.sortear_avanco_adicional(1))
+            self.assertFalse(defensiva.sortear_avanco_adicional(1))
+            self.assertTrue(ofensiva.sortear_avanco_adicional(1))
+        with patch("src.estados_interface.random.random", return_value=0.19):
+            self.assertTrue(neutra.sortear_avanco_adicional(2))
+            self.assertFalse(defensiva.sortear_avanco_adicional(2))
+            self.assertTrue(ofensiva.sortear_avanco_adicional(2))
+
+    def test_situation_score_includes_nearby_wizards_and_selects_thresholds(
+        self,
+    ) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        for linha, coluna in ((1, 13), (1, 15), (3, 13), (3, 15)):
+            self.adicionar_invocacao(
+                invocação(
+                    0, 0, (1, 1), hp=6, movimento=1, ataque=1, defesa=0,
+                    nomeDaCarta="Aliada",
+                ),
+                linha,
+                coluna,
+                self.jogo.invocacoes_jogador,
+            )
+
+        self.assertEqual(self.jogo._avaliar_situacao_oponente(), 4)
+        self.jogo._selecionar_estrategia_oponente()
         self.assertIsInstance(
-            self.jogo.estado_atual,
-            EstadoTurnoOponente_modulo,
+            self.jogo.estrategia_oponente,
+            EstadoEstrategiaNeutra,
         )
-        self.assertEqual(self.jogo.turno_atual, 2)
-        self.assertEqual(
-            (
-                self.jogo.posicao_feiticeira_oponente.linha,
-                self.jogo.posicao_feiticeira_oponente.coluna,
+
+        self.adicionar_invocacao(
+            invocação(
+                0, 0, (1, 1), hp=6, movimento=1, ataque=1, defesa=0,
+                nomeDaCarta="Aliada adicional",
             ),
-            (2, 14),
+            2,
+            17,
+            self.jogo.invocacoes_jogador,
         )
-        for _ in range(540):
+        self.assertEqual(self.jogo._avaliar_situacao_oponente(), 5)
+        self.jogo._selecionar_estrategia_oponente()
+        self.assertIsInstance(
+            self.jogo.estrategia_oponente,
+            EstadoEstrategiaDefensiva,
+        )
+
+    def test_situation_score_recomputes_temporary_wizard_hp_points(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.torre_oponente.hp_atual = 9
+        self.jogo.torre_jogador.hp_atual = 10
+        self.assertEqual(self.jogo._avaliar_situacao_oponente(), 0)
+
+        self.jogo.torre_jogador.hp_atual = 11
+        self.assertEqual(self.jogo._avaliar_situacao_oponente(), 3)
+        self.jogo.torre_oponente.hp_atual = 10
+        self.assertEqual(self.jogo._avaliar_situacao_oponente(), 0)
+
+        self.jogo.torre_jogador.hp_atual = 10
+        self.assertEqual(self.jogo._avaliar_situacao_oponente(), -3)
+
+    def test_nearest_target_is_cached_until_opponent_turn_ends(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        combatente = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Oponente",
+        )
+        alvo_proximo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo próximo",
+        )
+        self.adicionar_invocacao(
+            combatente,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(
+            alvo_proximo,
+            10,
+            13,
+            self.jogo.invocacoes_jogador,
+        )
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+
+        with patch("src.estados_interface.random.random", return_value=1.0):
+            self.assertIs(
+                self.jogo._obter_alvo_observado_oponente(combatente),
+                alvo_proximo,
+            )
+        novo_alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Novo alvo mais próximo",
+        )
+        self.adicionar_invocacao(
+            novo_alvo,
+            10,
+            11,
+            self.jogo.invocacoes_jogador,
+        )
+        self.assertIs(
+            self.jogo._obter_alvo_observado_oponente(combatente),
+            alvo_proximo,
+        )
+
+        self.jogo._encerrar_turno_oponente()
+        self.assertEqual(self.jogo.alvos_observados_oponente, {})
+
+    def test_nearest_target_can_be_the_player_wizard(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        posicao_antiga = self.jogo.posicao_feiticeira
+        indice_antigo = (
+            posicao_antiga.linha * self.jogo.colunas_mapa
+            + posicao_antiga.coluna
+        )
+        self.jogo.mapa_jogo.grid_cartas[indice_antigo] = ""
+        feiticeira = self.jogo.celulas_mapa[10 * self.jogo.colunas_mapa + 13]
+        self.jogo.posicao_feiticeira = feiticeira
+        self.jogo.mapa_jogo.grid_cartas[
+            feiticeira.linha * self.jogo.colunas_mapa + feiticeira.coluna
+        ] = self.jogo.torre_jogador
+        combatente = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Oponente",
+        )
+        self.adicionar_invocacao(
+            combatente,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+
+        self.assertIs(
+            self.jogo._obter_alvo_mais_proximo_oponente(combatente),
+            self.jogo.torre_jogador,
+        )
+
+    def test_strategy_can_choose_the_player_wizard_as_advance_target(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        combatente = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Oponente",
+        )
+        self.adicionar_invocacao(
+            combatente,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+
+        with patch("src.estados_interface.random.random", return_value=0.0):
+            alvo = self.jogo._obter_alvo_observado_oponente(combatente)
+
+        self.assertIs(alvo, self.jogo.torre_jogador)
+
+    def test_full_opponent_invocation_area_uses_a_paid_advance(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        combatente = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Avançante",
+        )
+        self.adicionar_invocacao(
+            combatente,
+            3,
+            13,
+            self.jogo.invocacoes_oponente,
+        )
+        for linha, coluna in (
+            (1, 13),
+            (1, 14),
+            (1, 15),
+            (2, 13),
+            (2, 15),
+            (3, 14),
+            (3, 15),
+        ):
+            self.ocupar_celula(linha, coluna, "bloqueio")
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+        self.jogo.energia_oponente.energia_atual = 5
+        self.jogo._fase_acoes_oponente = "invocacoes"
+        self.jogo._invocacoes_oponente_restantes = 1
+        self.jogo.alvos_observados_oponente[combatente] = self.jogo.torre_jogador
+
+        def escolher_primeiro_candidato(candidatos):
+            if combatente in candidatos:
+                return combatente
+            return candidatos[0]
+
+        indice_origem = 3 * self.jogo.colunas_mapa + 13
+        with patch(
+            "src.interface.random.choice",
+            side_effect=escolher_primeiro_candidato,
+        ):
+            self.assertTrue(self.jogo._preparar_etapa_oponente())
+            self.assertIs(self.jogo.selecao_atual, combatente)
+            self.jogo._executar_etapa_oponente()
+
+        self.assertEqual(self.jogo.energia_oponente.energia_atual, 4)
+        self.assertEqual(self.jogo.mapa_jogo.grid_cartas[indice_origem], "")
+        self.assertIsInstance(self.jogo.selecao_atual, celula_mapa)
+
+    def test_empty_opponent_deck_skips_mandatory_purchase(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.mao_oponente.cartas.clear()
+        self.jogo.baralho_oponente.cartas.clear()
+        self.jogo.energia_oponente.energia_atual = 0
+
+        self.jogo._iniciar_turno_oponente()
+
+        self.assertEqual(self.jogo.mao_oponente.cartas, [])
+        self.assertEqual(self.jogo.baralho_oponente.quantidade_cartas, 0)
+        self.assertEqual(self.jogo.energia_oponente.energia_atual, 5)
+        self.assertIsInstance(self.jogo.estado_atual, EstadoBatalha_modulo)
+
+    def test_mandatory_purchase_is_skipped_without_energy(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.mao_oponente.cartas.clear()
+        quantidade_baralho = self.jogo.baralho_oponente.quantidade_cartas
+        self.jogo.energia_oponente.energia_maxima = 0
+        self.jogo.energia_oponente.energia_atual = 0
+
+        self.jogo._iniciar_turno_oponente()
+
+        self.assertEqual(self.jogo.mao_oponente.cartas, [])
+        self.assertEqual(
+            self.jogo.baralho_oponente.quantidade_cartas,
+            quantidade_baralho,
+        )
+        self.assertEqual(self.jogo.energia_oponente.energia_atual, 0)
+        self.assertIsInstance(self.jogo.estado_atual, EstadoBatalha_modulo)
+
+    def test_later_advances_choose_unit_with_fewest_remaining_moves(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        unidade_lenta = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Lenta",
+        )
+        unidade_rapida = invocação(
+            0, 0, (1, 1), hp=8, movimento=3, ataque=1, defesa=0,
+            nomeDaCarta="Rápida",
+        )
+        alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(
+            unidade_lenta,
+            9,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(
+            unidade_rapida,
+            11,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(alvo, 10, 15, self.jogo.invocacoes_jogador)
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+        self.jogo.energia_oponente.energia_atual = 4
+        self.jogo._fase_acoes_oponente = "avancos"
+        self.jogo.alvos_observados_oponente = {
+            unidade_lenta: alvo,
+            unidade_rapida: alvo,
+            self.jogo.torre_oponente: alvo,
+        }
+
+        with patch("src.interface.random.choice", side_effect=lambda items: items[0]):
+            acao = self.jogo._proxima_acao_oponente()
+
+        self.assertIsNotNone(acao)
+        self.assertIs(acao[0], unidade_rapida)
+
+    def test_later_advances_choose_randomly_between_equal_priorities(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        primeira = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Primeira",
+        )
+        segunda = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Segunda",
+        )
+        alvo = invocação(
+            0, 0, (1, 1), hp=8, movimento=1, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(primeira, 9, 10, self.jogo.invocacoes_oponente)
+        self.adicionar_invocacao(segunda, 11, 10, self.jogo.invocacoes_oponente)
+        self.adicionar_invocacao(alvo, 10, 15, self.jogo.invocacoes_jogador)
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+        self.jogo.energia_oponente.energia_atual = 4
+        self.jogo._fase_acoes_oponente = "avancos"
+        self.jogo.alvos_observados_oponente = {
+            primeira: alvo,
+            segunda: alvo,
+            self.jogo.torre_oponente: alvo,
+        }
+
+        def escolher_desempate(candidatos):
+            if (
+                candidatos
+                and isinstance(candidatos[0], tuple)
+                and len(candidatos[0]) == 3
+                and isinstance(candidatos[0][0], invocação)
+            ):
+                return candidatos[-1]
+            return candidatos[0]
+
+        with patch(
+            "src.interface.random.choice",
+            side_effect=escolher_desempate,
+        ):
+            acao = self.jogo._proxima_acao_oponente()
+
+        self.assertIsNotNone(acao)
+        self.assertIs(acao[0], segunda)
+
+    def test_opponent_strategy_changes_only_when_a_new_turn_starts(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        unidades = [
+            invocação(
+                0, 0, (1, 1), hp=6, movimento=1, ataque=1, defesa=0,
+                nomeDaCarta="Aliada",
+            )
+            for _ in range(5)
+        ]
+        celulas = [
+            (1, 13),
+            (1, 15),
+            (3, 13),
+            (3, 15),
+            (2, 17),
+        ]
+        for combatente, (linha, coluna) in zip(unidades, celulas):
+            self.adicionar_invocacao(
+                combatente,
+                linha,
+                coluna,
+                self.jogo.invocacoes_jogador,
+            )
+
+        self.jogo._iniciar_turno_oponente()
+        estrategia_do_turno = self.jogo.estrategia_oponente
+        self.assertIsInstance(estrategia_do_turno, EstadoEstrategiaDefensiva)
+
+        for combatente in unidades:
+            coordenadas = self.jogo._coordenadas_da_invocacao(combatente)
+            indice = coordenadas[0] * self.jogo.colunas_mapa + coordenadas[1]
+            self.jogo.mapa_jogo.grid_cartas[indice] = ""
+            self.jogo.invocacoes_jogador.remove(combatente)
+        self.assertIs(self.jogo.estrategia_oponente, estrategia_do_turno)
+
+        self.jogo._iniciar_turno_oponente()
+        self.assertIsInstance(
+            self.jogo.estrategia_oponente,
+            EstadoEstrategiaOfensiva,
+        )
+
+    def test_first_opponent_turn_invokes_adaptively_and_starts_battle(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        carta_esperada = self.jogo.mao_oponente.cartas[2]
+        with (
+            patch.object(
+                EstadoEstrategiaOfensiva,
+                "sortear_compras",
+                return_value=0,
+            ),
+            patch.object(
+                EstadoEstrategiaOfensiva,
+                "sortear_quantidade_invocacoes",
+                return_value=1,
+            ),
+            patch(
+                "src.interface.random.choice",
+                return_value=carta_esperada,
+            ),
+        ):
+            self.jogo._iniciar_turno_oponente()
+            self.assertIsInstance(
+                self.jogo.estado_atual,
+                EstadoTurnoOponente_modulo,
+            )
+            self.assertEqual(self.jogo.turno_atual, 2)
+            for _ in range(59):
+                self.jogo.avancar_frame_turno()
+            self.assertEqual(len(self.jogo.invocacoes_oponente), 1)
+
+            self.jogo.avancar_frame_turno()
+            self.assertEqual(len(self.jogo.invocacoes_oponente), 2)
+            self.assertEqual(
+                self.posicao_selecionada(),
+                (1, 13),
+            )
+            self.assertIs(
+                self.jogo.mapa_jogo.grid_cartas[
+                    self.jogo.colunas_mapa + 13
+                ],
+                carta_esperada,
+            )
+            self.assertEqual(self.jogo.energia_oponente.energia_atual, 5)
+            self.jogo.energia_oponente.energia_atual = 3
+
+            for _ in range(59):
+                self.jogo.avancar_frame_turno()
             self.jogo.avancar_frame_turno()
 
-        esquerda = self.jogo.mapa_jogo.grid_cartas[
-            2 * self.jogo.colunas_mapa + 13
-        ]
-        direita = self.jogo.mapa_jogo.grid_cartas[
-            2 * self.jogo.colunas_mapa + 15
-        ]
-        self.assertIsInstance(esquerda, invocação)
-        self.assertIsInstance(direita, invocação)
+        self.assertIsInstance(self.jogo.estado_atual, EstadoBatalha_modulo)
         self.assertEqual(len(self.jogo.mao_oponente.cartas), 3)
-        self.assertEqual(self.jogo.baralho_oponente.quantidade_cartas, 19)
-
-        self.assertIsInstance(self.jogo.estado_atual, EstadoPartida)
-        self.assertEqual(self.jogo.turno_atual, 3)
-        self.assertTrue(self.jogo.ui_visivel)
-        self.assertFalse(self.jogo.foco_ui)
-        self.assertIs(self.jogo.selecao_atual, self.jogo.posicao_feiticeira)
+        self.assertEqual(self.jogo.baralho_oponente.quantidade_cartas, 20)
 
     def test_opponent_turn_blocks_player_inputs(self) -> None:
         estado_inicial = self.jogo.selecao_atual
@@ -1573,70 +2182,62 @@ class PlacementStateTests(unittest.TestCase):
 
     def test_opponent_actions_wait_one_second_before_and_after(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
-        self.jogo._selecionar(self.jogo.fim_turno)
+        self.jogo.mao_oponente.cartas.clear()
+        self.jogo.energia_oponente.energia_atual = 0
+
+        def sortear_compras() -> int:
+            self.assertEqual(len(self.jogo.mao_oponente.cartas), 1)
+            self.assertEqual(self.jogo.energia_oponente.energia_atual, 4)
+            return 1
+
+        with patch.object(
+            EstadoEstrategiaOfensiva,
+            "sortear_compras",
+            side_effect=sortear_compras,
+        ):
+            self.jogo._iniciar_turno_oponente()
+            self.assertIs(self.jogo.selecao_atual, self.jogo.baralho_oponente)
+            for _ in range(59):
+                self.jogo.avancar_frame_turno()
+            self.assertEqual(len(self.jogo.mao_oponente.cartas), 0)
+
+            self.jogo.avancar_frame_turno()
+            self.assertEqual(len(self.jogo.mao_oponente.cartas), 1)
+            self.assertEqual(self.jogo.energia_oponente.energia_atual, 4)
+            carta_observada = self.jogo.selecao_atual
+            for _ in range(59):
+                self.jogo.avancar_frame_turno()
+            self.assertIs(self.jogo.selecao_atual, carta_observada)
+            self.assertEqual(len(self.jogo.mao_oponente.cartas), 1)
+
+            self.jogo.avancar_frame_turno()
+            self.assertIs(self.jogo.selecao_atual, self.jogo.baralho_oponente)
+            for _ in range(59):
+                self.jogo.avancar_frame_turno()
+            self.assertEqual(len(self.jogo.mao_oponente.cartas), 1)
+
+            self.jogo.avancar_frame_turno()
+            self.assertEqual(len(self.jogo.mao_oponente.cartas), 2)
+            self.assertEqual(self.jogo.energia_oponente.energia_atual, 3)
+
+    def test_future_opponent_turn_also_uses_mandatory_draw_policy(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.jogo.mao_oponente.cartas.clear()
+        self.jogo._iniciar_turno_oponente()
+        self.jogo._encerrar_turno_oponente()
+        self.jogo._finalizar_fase_batalha("oponente")
         self.jogo._finalizar_fase_batalha("jogador")
 
-        feiticeira = self.jogo.posicao_feiticeira_oponente
-        self.assertIsNotNone(feiticeira)
-        esquerda = self.jogo.celulas_mapa[
-            feiticeira.linha * self.jogo.colunas_mapa
-            + feiticeira.coluna
-            - 1
-        ]
-        indice_esquerda = esquerda.linha * self.jogo.colunas_mapa + esquerda.coluna
-
-        for _ in range(59):
-            self.jogo.avancar_frame_turno()
-        self.assertEqual(
-            self.jogo.mapa_jogo.grid_cartas[indice_esquerda],
-            "",
-        )
-
-        self.jogo.avancar_frame_turno()
-        self.assertIs(self.jogo.selecao_atual, esquerda)
-        self.assertIsInstance(
-            self.jogo.mapa_jogo.grid_cartas[indice_esquerda],
-            invocação,
-        )
-
-        for _ in range(59):
-            self.jogo.avancar_frame_turno()
-        self.assertIs(self.jogo.selecao_atual, esquerda)
-
-        self.jogo.avancar_frame_turno()
-        self.assertIs(self.jogo.selecao_atual, self.jogo.baralho_oponente)
-
-    def test_future_opponent_turn_waits_one_second_without_actions(self) -> None:
-        self.jogo.processar_tecla(pygame.K_RETURN)
-        self.jogo._selecionar(self.jogo.fim_turno)
-        self.jogo.processar_tecla(pygame.K_RETURN)
-        self.jogo._finalizar_fase_batalha("jogador")
-        for _ in range(540):
-            self.jogo.avancar_frame_turno()
-        mao_oponente = list(self.jogo.mao_oponente.cartas)
-        grid_oponente = list(self.jogo.mapa_jogo.grid_cartas)
-        baralho_oponente = self.jogo.baralho_oponente.quantidade_cartas
-
-        self.jogo._selecionar(self.jogo.fim_turno)
-        self.jogo.processar_tecla(pygame.K_RETURN)
-        turno_antes_da_espera = self.jogo.turno_atual
-
-        for _ in range(119):
-            self.jogo.avancar_frame_turno()
         self.assertIsInstance(
             self.jogo.estado_atual,
             EstadoTurnoOponente_modulo,
         )
+        self.assertIs(self.jogo.selecao_atual, self.jogo.baralho_oponente)
+        quantidade_inicial = len(self.jogo.mao_oponente.cartas)
+        for _ in range(60):
+            self.jogo.avancar_frame_turno()
 
-        self.jogo.avancar_frame_turno()
-        self.assertEqual(self.jogo.turno_atual, turno_antes_da_espera + 1)
-        self.assertEqual(self.jogo.mao_oponente.cartas, mao_oponente)
-        self.assertEqual(self.jogo.mapa_jogo.grid_cartas, grid_oponente)
-        self.assertEqual(
-            self.jogo.baralho_oponente.quantidade_cartas,
-            baralho_oponente,
-        )
+        self.assertEqual(len(self.jogo.mao_oponente.cartas), quantidade_inicial + 1)
 
     def test_end_turn_control_stays_at_hand_right_and_updates_counter(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
@@ -1896,11 +2497,11 @@ class PlacementStateTests(unittest.TestCase):
 
     def test_end_battle_recharges_opponent_by_five_until_ten(self) -> None:
         self.jogo.energia_oponente.energia_atual = 7
-        self.jogo._iniciar_turno_oponente(primeiro_turno=False)
+        self.jogo._iniciar_turno_oponente()
         self.assertEqual(self.jogo.energia_oponente.energia_atual, 10)
 
         self.jogo.energia_oponente.energia_atual = 10
-        self.jogo._iniciar_turno_oponente(primeiro_turno=False)
+        self.jogo._iniciar_turno_oponente()
         self.assertEqual(self.jogo.energia_oponente.energia_atual, 10)
 
 
