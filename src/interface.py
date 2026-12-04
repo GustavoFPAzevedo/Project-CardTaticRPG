@@ -7,6 +7,7 @@ from typing import Callable, Literal
 
 import pygame
 
+from src.agendador_acoes import AgendadorAcoes
 from src.componentes_interface import (
     ComponenteBrilho,
     ComponenteMaos,
@@ -36,6 +37,9 @@ from src.estados_interface import (
     EstadoTurnoJogador,
     EstadoTurnoOponente,
 )
+from src.observador_audio import ObservadorAudio
+from src.observador_foco_mapa import ObservadorFocoMapa
+from src.observador_visual import DestaqueCombate, ObservadorVisualCombate
 
 EstadoPartida = EstadoTurnoJogador
 from src.entidades import entidades
@@ -44,16 +48,16 @@ from src.torre import torre
 
 
 class interface:
-    colunas_mapa = 30
-    linhas_mapa = 30
+    colunas_mapa = 20
+    linhas_mapa = 20
     linhas_zona_posicionamento_inicial = 4
     colunas_zona_posicionamento_inicial = 10
+    fatores_zoom_mapa = {1: 1.0, 2: 1.5, 3: 2.0}
     posicao_proporcional_mao_oponente = (0.25, 0.02)
     tamanho_proporcional_mao_oponente = (0.50, 0.12)
     posicao_proporcional_mao_jogador = (0.16, 0.77)
     tamanho_proporcional_mao_jogador = (0.815, 0.20)
-    cartas_mao_oponente_reveladas = False
-    cartas_mao_jogador_reveladas = True
+    mao_oponente_visivel = False
     deslocamento_titulo_mao_oponente = (0.36, 0.08)
     deslocamento_titulo_mao_jogador = (0.015, 0.04)
     limite_cartas_mao = 7
@@ -63,14 +67,26 @@ class interface:
     proporcao_altura_carta = 0.55
     fator_aumento_carta = 1.3
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        observador_audio: ObservadorAudio | None = None,
+    ) -> None:
         pygame.font.init()
+        self.agendador = AgendadorAcoes()
+        self.observador_visual = ObservadorVisualCombate(self.agendador)
+        self.observador_audio = (
+            observador_audio
+            if observador_audio is not None
+            else ObservadorAudio()
+        )
         self.componente_texto = ComponenteTexto()
         self.componente_maos = ComponenteMaos(self.componente_texto)
         self.componente_recursos = ComponenteRecursos(self.componente_texto)
         self.componente_mapa = ComponenteMapa(self.componente_texto)
         self.componente_brilho = ComponenteBrilho()
         self.tamanho_tela = (0, 0)
+        self.nivel_zoom_mapa = 1
+        self.tamanho_celula_mapa_base = 1
         self.tamanho_celula_mapa = 1
         self.deslocamento_camera_x = 0
         self.deslocamento_camera_y = 0
@@ -95,6 +111,7 @@ class interface:
         self.fim_turno = fim_turno(0, 0, (1, 1))
         self.turno_atual = 0
         self.posicao_feiticeira_oponente: celula_mapa | None = None
+        self.mao_oponente_visivel = False
         self.pontuacao_oponente = 0
         self.estrategia_oponente: EstadoEstrategiaOponente | None = None
         self.alvos_observados_oponente: dict[invocação, invocação] = {}
@@ -119,6 +136,9 @@ class interface:
             for linha in range(self.linhas_mapa)
             for coluna in range(self.colunas_mapa)
         ]
+        self.observador_foco_mapa = ObservadorFocoMapa(
+            self._aplicar_foco_camera
+        )
 
         self.itens_selecionaveis: list[entidades] = [
             self.baralho_jogador,
@@ -140,7 +160,7 @@ class interface:
         self.selecao_atual.selecionado = True
         self.estado_posicionamento = EstadoPosicionamento()
         self.estado_turno_jogador = EstadoTurnoJogador()
-        self.estado_turno_oponente = EstadoTurnoOponente()
+        self.estado_turno_oponente = EstadoTurnoOponente(self.agendador)
         self.estado_partida = self.estado_turno_jogador
         self.estado_atual: EstadoInterface = self.estado_posicionamento
         self.posicao_feiticeira: celula_mapa | None = None
@@ -221,17 +241,70 @@ class interface:
             0.70 * self.largura_tela_referencia / 8,
             0.50 * self.altura_tela_referencia / 5,
         )
-        self.tamanho_celula_mapa = max(
+        self.tamanho_celula_mapa_base = max(
             1,
             math.ceil(menor_celula_referencia * 1.1 * escala),
+        )
+        self.tamanho_celula_mapa = max(
+            1,
+            math.ceil(
+                self.tamanho_celula_mapa_base
+                * self.fatores_zoom_mapa[self.nivel_zoom_mapa]
+            ),
         )
         self.mapa_jogo.x = 0
         self.mapa_jogo.y = 0
         self.mapa_jogo.tamanho = (largura, altura)
-        self._ajustar_camera_para_celula(self.selecao_mapa)
+        if self.observador_foco_mapa.celula_focada is None:
+            self.observador_foco_mapa.notificar_selecao(self.selecao_mapa)
+        else:
+            self.observador_foco_mapa.reaplicar()
         self._posicionar_celulas_mapa()
         self._posicionar_cartas(self.mao_oponente, 0.42, 0.52)
         self._posicionar_cartas_jogador()
+
+    def _definir_zoom_mapa(self, nivel: int) -> None:
+        if nivel not in self.fatores_zoom_mapa:
+            raise ValueError(f"Nível de zoom inválido: {nivel}")
+        self.nivel_zoom_mapa = nivel
+        self.tamanho_celula_mapa = max(
+            1,
+            math.ceil(
+                self.tamanho_celula_mapa_base
+                * self.fatores_zoom_mapa[nivel]
+            ),
+        )
+        self.observador_foco_mapa.reaplicar()
+
+    def _aplicar_foco_camera(
+        self,
+        celula: celula_mapa,
+        centralizar: bool,
+    ) -> None:
+        if centralizar:
+            self.deslocamento_camera_x = round(
+                (celula.coluna + 0.5) * self.tamanho_celula_mapa
+                - self.mapa_jogo.tamanho[0] / 2
+            )
+            self.deslocamento_camera_y = round(
+                (celula.linha + 0.5) * self.tamanho_celula_mapa
+                - self.mapa_jogo.tamanho[1] / 2
+            )
+        else:
+            self._ajustar_camera_para_celula(celula)
+        self._posicionar_celulas_mapa()
+
+    def _solicitar_foco_acao(self, celula: celula_mapa) -> None:
+        self.observador_foco_mapa.notificar_acao(celula)
+
+    def _focar_invocacao(self, combatente: invocação) -> None:
+        coordenadas = self._coordenadas_da_invocacao(combatente)
+        if coordenadas is None:
+            return
+        celula = self.celulas_mapa[
+            coordenadas[0] * self.colunas_mapa + coordenadas[1]
+        ]
+        self._solicitar_foco_acao(celula)
 
     @staticmethod
     def _definir_geometria(
@@ -355,7 +428,13 @@ class interface:
         )
 
     def processar_tecla(self, tecla: int) -> None:
+        selecao_anterior = self.selecao_atual
         self.estado_atual.processar_tecla(self, tecla)
+        if (
+            tecla in (pygame.K_w, pygame.K_a, pygame.K_s, pygame.K_d)
+            and self.selecao_atual is not selecao_anterior
+        ):
+            self.observador_audio.notificar_movimento()
 
     def _celula_valida(self, linha: int, coluna: int) -> bool:
         primeira_linha_valida = (
@@ -423,6 +502,10 @@ class interface:
         movimento: int | None,
         celulas_terminais: set[tuple[int, int]] | None = None,
         celulas_ignoradas: set[tuple[int, int]] | None = None,
+        predecessores: dict[
+            tuple[int, int],
+            tuple[int, int],
+        ] | None = None,
     ) -> dict[tuple[int, int], int]:
         origem_coordenadas = (origem.linha, origem.coluna)
         if (
@@ -509,12 +592,49 @@ class interface:
                         continue
 
                     distancias[destino] = novo_custo
+                    if predecessores is not None:
+                        predecessores[destino] = coordenadas_atuais
                     heapq.heappush(
                         fila_prioridade,
                         (novo_custo, linha_destino, coluna_destino),
                     )
 
         return distancias
+
+    def _caminho_movimento(
+        self,
+        origem: celula_mapa,
+        destino: celula_mapa,
+        movimento: int,
+    ) -> tuple[celula_mapa, ...]:
+        predecessores: dict[
+            tuple[int, int],
+            tuple[int, int],
+        ] = {}
+        coordenadas_origem = (origem.linha, origem.coluna)
+        coordenadas_destino = (destino.linha, destino.coluna)
+        custos = self._custos_movimento(
+            origem,
+            movimento,
+            predecessores=predecessores,
+        )
+        if coordenadas_destino not in custos:
+            return ()
+
+        caminho: list[celula_mapa] = []
+        coordenadas = coordenadas_destino
+        while coordenadas != coordenadas_origem:
+            caminho.append(
+                self.celulas_mapa[
+                    coordenadas[0] * self.colunas_mapa + coordenadas[1]
+                ]
+            )
+            anterior = predecessores.get(coordenadas)
+            if anterior is None:
+                raise RuntimeError("Não foi possível reconstruir a rota legal.")
+            coordenadas = anterior
+        caminho.reverse()
+        return tuple(caminho)
 
     def _celulas_alcancaveis_movimento(
         self,
@@ -573,7 +693,10 @@ class interface:
     ) -> None:
         indice_origem = origem.linha * self.colunas_mapa + origem.coluna
         if (
-            self.energia_jogador.energia_atual <= 0
+            not isinstance(carta, invocação)
+            or carta not in self.invocacoes_jogador
+            or carta in self.invocacoes_oponente
+            or self.energia_jogador.energia_atual <= 0
             or self._movimento_da_carta(carta) <= 0
             or self.mapa_jogo.grid_cartas[indice_origem] is not carta
         ):
@@ -586,6 +709,7 @@ class interface:
             operacao="movimento",
             celula_origem=origem,
         )
+        self._solicitar_foco_acao(origem)
 
     def _confirmar_movimento(
         self,
@@ -603,7 +727,10 @@ class interface:
         indice_origem = origem.linha * self.colunas_mapa + origem.coluna
         indice_destino = destino.linha * self.colunas_mapa + destino.coluna
         if (
-            self.energia_jogador.energia_atual <= 0
+            not isinstance(carta, invocação)
+            or carta not in self.invocacoes_jogador
+            or carta in self.invocacoes_oponente
+            or self.energia_jogador.energia_atual <= 0
             or movimento <= 0
             or self.mapa_jogo.grid_cartas[indice_origem] is not carta
             or (destino.linha, destino.coluna)
@@ -611,11 +738,15 @@ class interface:
         ):
             return False
 
+        caminho = self._caminho_movimento(origem, destino, movimento)
+        self.observador_audio.notificar_selecao()
+        self.observador_audio.notificar_movimento(len(caminho))
         self.mapa_jogo.grid_cartas[indice_origem] = ""
         self.mapa_jogo.grid_cartas[indice_destino] = carta
         self.energia_jogador.energia_atual -= 1
         self.estado_atual = self.estado_partida
         self._selecionar(destino)
+        self._solicitar_foco_acao(destino)
         self._restaurar_foco_apos_posicionamento()
         return True
 
@@ -647,12 +778,14 @@ class interface:
             return
 
         indice = celula.linha * self.colunas_mapa + celula.coluna
+        self.observador_audio.notificar_selecao()
         self.mapa_jogo.grid_cartas[indice] = carta
         self.invocacoes_jogador.add(carta)
         self._remover_carta_da_mao(carta, self.mao_jogador)
         self.estado_atual = self.estado_partida
         self._selecionar(celula)
-        self._restaurar_foco_apos_posicionamento()
+        self._solicitar_foco_acao(celula)
+        self._restaurar_foco_apos_posicionamento(mostrar_ui=True)
 
     def _celula_livre(self, linha: int, coluna: int) -> bool:
         if not self._coordenadas_no_mapa(linha, coluna):
@@ -665,7 +798,7 @@ class interface:
 
     def _preparar_posicionamento_inicial_oponente(self) -> None:
         self.posicao_feiticeira_oponente = self.celulas_mapa[
-            2 * self.colunas_mapa + 14
+            2 * self.colunas_mapa + 9
         ]
         feiticeiro = torre(
             self.posicao_feiticeira_oponente.x,
@@ -683,6 +816,7 @@ class interface:
         self._selecionar(self.posicao_feiticeira_oponente)
 
     def _colocar_feiticeira_jogador(self, celula: celula_mapa) -> None:
+        self.observador_audio.notificar_selecao()
         feiticeira = torre(celula.x, celula.y, celula.tamanho, "Feiticeira")
         self.torre_jogador = feiticeira
         self.posicao_feiticeira = celula
@@ -733,8 +867,16 @@ class interface:
     def _preparar_etapa_oponente(self) -> bool:
         self._acao_oponente_pendente = self._proxima_acao_oponente()
         if self._acao_oponente_pendente is None:
+            self.mao_oponente_visivel = False
             return False
-        self._selecionar(self._acao_oponente_pendente[0])
+        entidade_selecionada = self._acao_oponente_pendente[0]
+        self.mao_oponente_visivel = (
+            entidade_selecionada is self.baralho_oponente
+            or entidade_selecionada in self.mao_oponente.cartas
+        )
+        if isinstance(entidade_selecionada, invocação):
+            self._focar_invocacao(entidade_selecionada)
+        self._selecionar(entidade_selecionada)
         return True
 
     def _executar_etapa_oponente(self) -> None:
@@ -751,6 +893,7 @@ class interface:
         )
         self._selecionar_estrategia_oponente()
         self.alvos_observados_oponente.clear()
+        self.mao_oponente_visivel = False
         self._fase_acoes_oponente = "compra_obrigatoria"
         self._compra_obrigatoria_pendente = not any(
             isinstance(carta, invocação)
@@ -758,6 +901,7 @@ class interface:
         )
         compra_obrigatoria_possivel = (
             self._compra_obrigatoria_pendente
+            and len(self.mao_oponente.cartas) < self.limite_cartas_mao
             and self.energia_oponente.energia_atual > 0
             and self.baralho_oponente.quantidade_cartas > 0
         )
@@ -768,9 +912,11 @@ class interface:
         self._acao_oponente_pendente = None
         self.ui_visivel = False
         self.foco_ui = False
-        self.estado_turno_oponente = EstadoTurnoOponente()
+        self.estado_turno_oponente = EstadoTurnoOponente(self.agendador)
         self.estado_atual = self.estado_turno_oponente
-        if not self._preparar_etapa_oponente():
+        if self._preparar_etapa_oponente():
+            self.estado_turno_oponente.iniciar(self)
+        else:
             self._encerrar_turno_oponente()
 
     def _proxima_acao_oponente(
@@ -793,9 +939,12 @@ class interface:
                         estrategia.sortear_compras(),
                         self.energia_oponente.energia_atual // 2,
                         self.baralho_oponente.quantidade_cartas,
+                        self.limite_cartas_mao
+                        - len(self.mao_oponente.cartas),
                     )
                 if (
                     self._compras_estrategicas_restantes > 0
+                    and len(self.mao_oponente.cartas) < self.limite_cartas_mao
                     and self.energia_oponente.energia_atual > 0
                     and self.baralho_oponente.quantidade_cartas > 0
                 ):
@@ -884,10 +1033,12 @@ class interface:
     ) -> tuple[entidades, Callable[[], None]]:
         def executar() -> None:
             if (
-                self.energia_oponente.energia_atual <= 0
+                len(self.mao_oponente.cartas) >= self.limite_cartas_mao
+                or self.energia_oponente.energia_atual <= 0
                 or self.baralho_oponente.quantidade_cartas <= 0
             ):
                 return
+            self.observador_audio.notificar_selecao()
             carta = self.baralho_oponente.comprar_carta(self.mao_oponente)
             if carta is None:
                 return
@@ -928,11 +1079,13 @@ class interface:
             )
         ):
             return
+        self.observador_audio.notificar_selecao()
         indice = celula.linha * self.colunas_mapa + celula.coluna
         self.mapa_jogo.grid_cartas[indice] = carta
         self.invocacoes_oponente.add(carta)
         self._remover_carta_da_mao(carta, self.mao_oponente)
         self._selecionar(celula)
+        self._solicitar_foco_acao(celula)
 
     def _invocacoes_na_area_oponente(self) -> list[invocação]:
         feiticeiro = self.posicao_feiticeira_oponente
@@ -1152,10 +1305,19 @@ class interface:
         indice_destino = destino.linha * self.colunas_mapa + destino.coluna
         if not self._celula_livre(destino.linha, destino.coluna):
             return
+        self.observador_audio.notificar_selecao()
+        origem = self.celulas_mapa[indice_origem]
+        caminho = self._caminho_movimento(
+            origem,
+            destino,
+            self._movimento_da_carta(combatente),
+        )
+        self.observador_audio.notificar_movimento(len(caminho))
         self.mapa_jogo.grid_cartas[indice_origem] = ""
         self.mapa_jogo.grid_cartas[indice_destino] = combatente
         self.energia_oponente.energia_atual -= 1
         self._selecionar(destino)
+        self._solicitar_foco_acao(destino)
 
     def _coordenadas_da_invocacao(
         self,
@@ -1237,6 +1399,7 @@ class interface:
                 self.batalha_atacante = carta
                 self.batalha_receptor = receptor
                 atacantes_processados.add(carta)
+                self._focar_invocacao(carta)
                 self._selecionar(carta)
                 return True
 
@@ -1250,8 +1413,33 @@ class interface:
         if atacante is None or receptor is None:
             return False
 
+        intervalo_visual = EstadoBatalha.intervalo_contra_ataque
+        posicao_atacante = self._coordenadas_da_invocacao(atacante)
+        posicao_receptor = self._coordenadas_da_invocacao(receptor)
+        if posicao_atacante is None or posicao_receptor is None:
+            raise RuntimeError("Os combatentes da batalha devem estar no campo.")
+        self._focar_invocacao(atacante)
+        if receptor not in self.invocacoes_jogador:
+            equipe_receptor: Literal["jogador", "oponente"] = "oponente"
+        else:
+            equipe_receptor = "jogador"
+        if atacante not in self.invocacoes_jogador:
+            equipe_atacante: Literal["jogador", "oponente"] = "oponente"
+        else:
+            equipe_atacante = "jogador"
+
+        self.observador_audio.notificar_ataque()
         dano = max(0, atacante.ataque - receptor.defesa)
         receptor.hp_atual = max(0, receptor.hp_atual - dano)
+        if receptor.hp_atual <= 0:
+            intervalo_visual = EstadoBatalha.intervalo_acao
+        self.observador_visual.notificar_ataque(
+            posicao_atacante,
+            equipe_atacante,
+            posicao_receptor,
+            equipe_receptor,
+            intervalo_visual,
+        )
         if receptor.hp_atual <= 0:
             self._selecionar(receptor)
             self._eliminar_invocacao(receptor)
@@ -1259,6 +1447,7 @@ class interface:
             self._selecionar(atacante)
             return False
 
+        self._focar_invocacao(receptor)
         self._selecionar(receptor)
         return True
 
@@ -1268,8 +1457,27 @@ class interface:
         if atacante is None or receptor is None or receptor.hp_atual <= 0:
             return
 
+        posicao_atacante = self._coordenadas_da_invocacao(receptor)
+        posicao_receptor = self._coordenadas_da_invocacao(atacante)
+        if posicao_atacante is None or posicao_receptor is None:
+            raise RuntimeError("Os combatentes da batalha devem estar no campo.")
+        self._focar_invocacao(receptor)
+        equipe_atacante: Literal["jogador", "oponente"] = (
+            "jogador" if receptor in self.invocacoes_jogador else "oponente"
+        )
+        equipe_receptor: Literal["jogador", "oponente"] = (
+            "jogador" if atacante in self.invocacoes_jogador else "oponente"
+        )
+        self.observador_audio.notificar_ataque()
         contra_dano = max(0, receptor.ataque - atacante.defesa)
         atacante.hp_atual = max(0, atacante.hp_atual - contra_dano)
+        self.observador_visual.notificar_ataque(
+            posicao_atacante,
+            equipe_atacante,
+            posicao_receptor,
+            equipe_receptor,
+            EstadoBatalha.intervalo_acao,
+        )
         if atacante.hp_atual <= 0:
             self._selecionar(atacante)
             self._eliminar_invocacao(atacante)
@@ -1302,12 +1510,19 @@ class interface:
         self,
         dono: Literal["jogador", "oponente"],
     ) -> None:
+        self._cancelar_agendamento_estado_atual()
         self.ui_visivel = False
         self.foco_ui = False
-        self.estado_atual = EstadoBatalha(dono)
+        self.estado_atual = EstadoBatalha(dono, self.agendador)
+        self.estado_atual.iniciar(self)
+
+    def _cancelar_agendamento_estado_atual(self) -> None:
+        if isinstance(self.estado_atual, (EstadoBatalha, EstadoTurnoOponente)):
+            self.estado_atual.cancelar()
 
     def _encerrar_turno_oponente(self) -> None:
         self.alvos_observados_oponente.clear()
+        self.mao_oponente_visivel = False
         self._acao_oponente_pendente = None
         self._fase_acoes_oponente = "concluido"
         self._iniciar_fase_batalha("oponente")
@@ -1316,7 +1531,7 @@ class interface:
         self._iniciar_fase_batalha("jogador")
 
     def avancar_frame_turno(self) -> None:
-        self.estado_atual.avancar_frame(self)
+        self.agendador.avancar_frame()
 
     def _processar_tecla_partida(self, tecla: int) -> None:
         if tecla == pygame.K_TAB:
@@ -1412,7 +1627,12 @@ class interface:
             return self.mao_jogador.cartas[0]
         return self.baralho_jogador
 
-    def _restaurar_foco_apos_posicionamento(self) -> None:
+    def _restaurar_foco_apos_posicionamento(
+        self,
+        mostrar_ui: bool = False,
+    ) -> None:
+        if mostrar_ui:
+            self.ui_visivel = True
         if self.ui_visivel:
             self.foco_ui = True
             self._selecionar(self._obter_selecao_ui())
@@ -1425,16 +1645,7 @@ class interface:
         self.selecao_atual.selecionado = True
         if isinstance(destino, celula_mapa):
             self.selecao_mapa = destino
-            deslocamento_anterior = (
-                self.deslocamento_camera_x,
-                self.deslocamento_camera_y,
-            )
-            self._ajustar_camera_para_celula(destino)
-            if deslocamento_anterior != (
-                self.deslocamento_camera_x,
-                self.deslocamento_camera_y,
-            ):
-                self._posicionar_celulas_mapa()
+            self.observador_foco_mapa.notificar_selecao(destino)
         elif destino is self.baralho_jogador or destino in self.mao_jogador.cartas:
             self.selecao_ui = destino
 
@@ -1453,7 +1664,10 @@ class interface:
             return
         if self.energia_jogador.energia_atual <= 0:
             return
+        if self.baralho_jogador.quantidade_cartas <= 0:
+            return
 
+        self.observador_audio.notificar_selecao()
         carta = self.baralho_jogador.comprar_carta(self.mao_jogador)
         if carta is None:
             return
@@ -1497,23 +1711,27 @@ class interface:
             (self.deslocamento_camera_x, self.deslocamento_camera_y),
             self.selecao_atual if isinstance(self.selecao_atual, celula_mapa) else None,
             celulas_validas,
+            self.invocacoes_jogador,
+            self.invocacoes_oponente,
+            self.observador_visual.destaque_atual,
         )
-        if self.ui_visivel:
+        if self.ui_visivel or self.mao_oponente_visivel:
             self.componente_maos.desenhar(
                 tela,
                 self.mao_oponente,
                 self.tamanho_tela[0],
                 "Mão do oponente",
-                self.cartas_mao_oponente_reveladas,
+                set(),
                 self.deslocamento_titulo_mao_oponente,
             )
+        if self.ui_visivel:
             self.componente_recursos.desenhar_baralho(tela, self.baralho_jogador)
             self.componente_maos.desenhar(
                 tela,
                 self.mao_jogador,
                 self.tamanho_tela[0],
                 "Sua mão",
-                self.cartas_mao_jogador_reveladas,
+                set(self.mao_jogador.cartas),
                 self.deslocamento_titulo_mao_jogador,
             )
             self.componente_recursos.desenhar_fim_turno(

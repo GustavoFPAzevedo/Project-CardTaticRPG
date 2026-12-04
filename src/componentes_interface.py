@@ -1,11 +1,14 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Set
+from typing import TYPE_CHECKING, Literal
 
 import pygame
 
+from src.compGrafica import compGrafica
 from src.entidades import entidades
 from src.invocação import invocação
+from src.observador_visual import DestaqueCombate
 
 if TYPE_CHECKING:
     from src.elementos_interface import (
@@ -50,12 +53,9 @@ class ComponenteMaos:
         mao: mao,
         largura_tela: int,
         titulo: str,
-        cartas_reveladas: bool,
+        cartas_viradas_para_cima: Set[entidades],
         deslocamento_titulo: tuple[float, float],
     ) -> None:
-        if not cartas_reveladas:
-            mao.selecionado = False
-
         mao.componente_grafico.desenhar_entidade(tela, mao)
         self.texto.desenhar(
             tela,
@@ -64,11 +64,15 @@ class ComponenteMaos:
             mao.y + mao.tamanho[1] * deslocamento_titulo[1],
         )
 
-        raio = max(1, round(largura_tela * (0.004 if cartas_reveladas else 0.003)))
         borda = max(1, round(largura_tela * 0.0015))
         for indice, carta in enumerate(mao.cartas):
             retangulo = pygame.Rect(carta.x, carta.y, *carta.tamanho)
-            if cartas_reveladas:
+            carta_virada_para_cima = carta in cartas_viradas_para_cima
+            raio = max(
+                1,
+                round(largura_tela * (0.004 if carta_virada_para_cima else 0.003)),
+            )
+            if carta_virada_para_cima:
                 pygame.draw.rect(
                     tela,
                     (80, 91, 121),
@@ -101,14 +105,6 @@ class ComponenteMaos:
                         carta.y + carta.tamanho[1] * (0.08 + linha * 0.18),
                         True,
                     )
-                if carta.selecionado:
-                    pygame.draw.rect(
-                        tela,
-                        (255, 255, 0),
-                        retangulo,
-                        max(2, round(largura_tela * 0.003)),
-                        border_radius=raio,
-                    )
             else:
                 pygame.draw.rect(
                     tela,
@@ -121,6 +117,14 @@ class ComponenteMaos:
                     (185, 137, 137),
                     retangulo,
                     borda,
+                    border_radius=raio,
+                )
+            if carta.selecionado:
+                pygame.draw.rect(
+                    tela,
+                    (255, 255, 0),
+                    retangulo,
+                    max(2, round(largura_tela * 0.003)),
                     border_radius=raio,
                 )
 
@@ -262,9 +266,46 @@ class ComponenteRecursos:
         tela.blit(superficie, (x, round(tela.get_height() * 0.025)))
 
 
+class ComponenteMarcadorEquipe:
+    def __init__(self, grafica: compGrafica) -> None:
+        self.grafica = grafica
+
+    def desenhar(
+        self,
+        tela: pygame.Surface,
+        retangulo: pygame.Rect,
+        equipe: Literal["jogador", "oponente"],
+    ) -> None:
+        self.grafica.desenhar_marcador_equipe(tela, retangulo, equipe)
+
+
+class ComponenteDestaqueCombate:
+    def __init__(self, grafica: compGrafica) -> None:
+        self.grafica = grafica
+
+    def desenhar(
+        self,
+        tela: pygame.Surface,
+        retangulo: pygame.Rect,
+        equipe: Literal["jogador", "oponente"],
+    ) -> None:
+        self.grafica.desenhar_destaque_combate(tela, retangulo, equipe)
+
+
 class ComponenteMapa:
-    def __init__(self, texto: ComponenteTexto) -> None:
+    def __init__(
+        self,
+        texto: ComponenteTexto,
+        marcador_equipe: ComponenteMarcadorEquipe | None = None,
+        destaque_combate: ComponenteDestaqueCombate | None = None,
+    ) -> None:
         self.texto = texto
+        self.marcador_equipe = marcador_equipe or ComponenteMarcadorEquipe(
+            compGrafica()
+        )
+        self.destaque_combate = destaque_combate or ComponenteDestaqueCombate(
+            self.marcador_equipe.grafica
+        )
 
     def desenhar(
         self,
@@ -277,6 +318,9 @@ class ComponenteMapa:
         deslocamento_camera: tuple[int, int],
         celula_selecionada: celula_mapa | None = None,
         celulas_validas: set[tuple[int, int]] | None = None,
+        invocacoes_jogador: set[invocação] | None = None,
+        invocacoes_oponente: set[invocação] | None = None,
+        destaque_atual: DestaqueCombate | None = None,
     ) -> None:
         pygame.draw.rect(
             tela,
@@ -342,6 +386,28 @@ class ComponenteMapa:
                         (255, 255, 0),
                         retangulo,
                         max(2, round(tamanho_tela[0] * 0.003)),
+                    )
+                if isinstance(carta, invocação):
+                    if invocacoes_jogador is not None and carta in invocacoes_jogador:
+                        equipe: Literal["jogador", "oponente"] | None = "jogador"
+                    elif (
+                        invocacoes_oponente is not None
+                        and carta in invocacoes_oponente
+                    ):
+                        equipe = "oponente"
+                    else:
+                        equipe = None
+                    if equipe is not None:
+                        self.marcador_equipe.desenhar(tela, retangulo, equipe)
+                if (
+                    destaque_atual is not None
+                    and destaque_atual.linha == linha
+                    and destaque_atual.coluna == coluna
+                ):
+                    self.destaque_combate.desenhar(
+                        tela,
+                        retangulo,
+                        destaque_atual.equipe,
                     )
 
         self.texto.desenhar(

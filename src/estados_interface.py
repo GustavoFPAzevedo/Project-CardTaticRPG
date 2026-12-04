@@ -5,6 +5,7 @@ from typing import Callable, Literal, Protocol
 
 import pygame
 
+from src.agendador_acoes import AgendadorAcoes
 from src.elementos_interface import celula_mapa, contador_energias, mao, mapa
 from src.entidades import entidades
 from src.invocação import invocação
@@ -57,9 +58,16 @@ class ControladorInterface(Protocol):
 
     def _processar_tecla_partida(self, tecla: int) -> None: ...
 
+    def _definir_zoom_mapa(self, nivel: int) -> None: ...
+
+    def _solicitar_foco_acao(self, celula: celula_mapa) -> None: ...
+
     def alternar_visibilidade_ui(self) -> None: ...
 
-    def _restaurar_foco_apos_posicionamento(self) -> None: ...
+    def _restaurar_foco_apos_posicionamento(
+        self,
+        mostrar_ui: bool = False,
+    ) -> None: ...
 
     def _encerrar_turno_jogador(self) -> None: ...
 
@@ -127,6 +135,8 @@ class EstadoPosicionamento:
                 jogo.turno_atual = 1
                 jogo._preparar_posicionamento_inicial_oponente()
                 jogo.estado_atual = jogo.estado_turno_jogador
+                if jogo.posicao_feiticeira is not None:
+                    jogo._solicitar_foco_acao(jogo.posicao_feiticeira)
                 jogo.ui_visivel = True
                 jogo.foco_ui = True
                 jogo._restaurar_foco_apos_posicionamento()
@@ -159,6 +169,15 @@ class EstadoPosicionamento:
 
 class EstadoTurnoJogador:
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        niveis_zoom = {
+            pygame.K_1: 1,
+            pygame.K_2: 2,
+            pygame.K_3: 3,
+        }
+        nivel_zoom = niveis_zoom.get(tecla)
+        if nivel_zoom is not None:
+            jogo._definir_zoom_mapa(nivel_zoom)
+            return
         jogo._processar_tecla_partida(tecla)
 
     def avancar_frame(self, jogo: ControladorInterface) -> None:
@@ -251,80 +270,132 @@ class EstadoEstrategiaOfensiva(EstadoEstrategiaOponente):
 
 
 class EstadoTurnoOponente:
-    def __init__(self) -> None:
+    def __init__(self, agendador: AgendadorAcoes | None = None) -> None:
         self.fase = "preparacao"
-        self.quadros_decorridos = 0
         self.intervalo_acao = 60
+        self.agendador = agendador or AgendadorAcoes()
+        self._jogo: ControladorInterface | None = None
+        self._agendamento: int | None = None
 
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
         return
 
+    def iniciar(self, jogo: ControladorInterface) -> None:
+        self._jogo = jogo
+        self._agendar_proxima_transicao()
+
+    def cancelar(self) -> None:
+        if self._agendamento is not None:
+            self.agendador.cancelar(self._agendamento)
+            self._agendamento = None
+
     def avancar_frame(self, jogo: ControladorInterface) -> None:
-        self.quadros_decorridos += 1
-        if self.quadros_decorridos < self.intervalo_acao:
+        if self._jogo is None:
+            self.iniciar(jogo)
+        self.agendador.avancar_frame()
+
+    def _agendar_proxima_transicao(self) -> None:
+        if self._jogo is None or self._agendamento is not None:
             return
 
-        self.quadros_decorridos = 0
+        self._agendamento = self.agendador.agendar(
+            self.intervalo_acao,
+            self._processar_transicao,
+        )
+
+    def _processar_transicao(self) -> None:
+        self._agendamento = None
+        jogo = self._jogo
+        if jogo is None or jogo.estado_atual is not self:
+            return
+
         if self.fase == "preparacao":
             jogo._executar_etapa_oponente()
             self.fase = "observacao"
-            return
-
-        if self.fase == "observacao":
+        elif self.fase == "observacao":
             if jogo._preparar_etapa_oponente():
                 self.fase = "preparacao"
-                return
-            jogo._encerrar_turno_oponente()
+            else:
+                jogo._encerrar_turno_oponente()
+
+        if jogo.estado_atual is self:
+            self._agendar_proxima_transicao()
 
 
 class EstadoBatalha:
+    intervalo_acao = 60
     intervalo_contra_ataque = 30
 
-    def __init__(self, dono: Literal["jogador", "oponente"]) -> None:
+    def __init__(
+        self,
+        dono: Literal["jogador", "oponente"],
+        agendador: AgendadorAcoes | None = None,
+    ) -> None:
         self.dono = dono
         self.atacantes_processados: set[invocação] = set()
         self.fase = "preparacao"
-        self.quadros_decorridos = 0
-        self.intervalo_acao = 60
+        self.agendador = agendador or AgendadorAcoes()
+        self._jogo: ControladorInterface | None = None
+        self._agendamento: int | None = None
 
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
         return
 
+    def iniciar(self, jogo: ControladorInterface) -> None:
+        self._jogo = jogo
+        self._agendar_proxima_transicao()
+
+    def cancelar(self) -> None:
+        if self._agendamento is not None:
+            self.agendador.cancelar(self._agendamento)
+            self._agendamento = None
+
     def avancar_frame(self, jogo: ControladorInterface) -> None:
-        self.quadros_decorridos += 1
+        if self._jogo is None:
+            self.iniciar(jogo)
+        self.agendador.avancar_frame()
+
+    def _agendar_proxima_transicao(self) -> None:
+        if self._jogo is None or self._agendamento is not None:
+            return
+
         intervalo = (
             self.intervalo_contra_ataque
             if self.fase == "contra_ataque"
             else self.intervalo_acao
         )
-        if self.quadros_decorridos < intervalo:
+        self._agendamento = self.agendador.agendar(
+            intervalo,
+            self._processar_transicao,
+        )
+
+    def _processar_transicao(self) -> None:
+        self._agendamento = None
+        jogo = self._jogo
+        if jogo is None or jogo.estado_atual is not self:
             return
 
-        self.quadros_decorridos = 0
         if self.fase == "preparacao":
             if not jogo._preparar_proxima_batalha(
                 self.dono,
                 self.atacantes_processados,
             ):
                 jogo._finalizar_fase_batalha(self.dono)
-                return
-            self.fase = "ataque"
-            return
-
-        if self.fase == "ataque":
+            else:
+                self.fase = "ataque"
+        elif self.fase == "ataque":
             if jogo._executar_ataque_inicial():
                 self.fase = "contra_ataque"
             else:
                 self.fase = "observacao"
-            return
-
-        if self.fase == "contra_ataque":
+        elif self.fase == "contra_ataque":
             jogo._executar_contra_ataque()
             self.fase = "observacao"
-            return
-
-        if self.fase == "observacao":
+        elif self.fase == "observacao":
             self.fase = "preparacao"
+
+        if jogo.estado_atual is self:
+            self._agendar_proxima_transicao()
 
 
 class EstadoPosicionamentoInvocacao:

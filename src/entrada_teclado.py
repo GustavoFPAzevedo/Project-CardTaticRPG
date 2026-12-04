@@ -1,5 +1,6 @@
 import pygame
 
+from src.agendador_acoes import AgendadorAcoes
 from src.interface import interface
 
 
@@ -11,16 +12,25 @@ class EntradaTeclado:
     intervalo_repeticao = 7
     atraso_repeticao_rapida = 60
 
-    def __init__(self, interface_jogo: interface) -> None:
+    def __init__(
+        self,
+        interface_jogo: interface,
+        agendador: AgendadorAcoes | None = None,
+    ) -> None:
         self.interface_jogo = interface_jogo
-        self.teclas_movimento_pressionadas: dict[int, int] = {}
-        self.quadros_sem_entrada = 0
-        self.quadros_desde_ultimo_movimento = self.intervalo_movimento
+        if agendador is None:
+            agendador = getattr(interface_jogo, "agendador", None)
+            if not isinstance(agendador, AgendadorAcoes):
+                agendador = AgendadorAcoes()
+        self.agendador = agendador
+        self.teclas_movimento_pressionadas: dict[int, int | None] = {}
+        self._quadro_ultima_entrada = self.agendador.quadro_atual
+        self._quadro_ultimo_movimento: int | None = None
 
     def processar_eventos(self) -> bool:
         for evento in pygame.event.get():
             if evento.type == pygame.QUIT:
-                self.teclas_movimento_pressionadas.clear()
+                self._limpar_teclas_movimento()
                 return False
             if evento.type == pygame.VIDEORESIZE:
                 tamanho = (evento.w, evento.h)
@@ -30,54 +40,43 @@ class EntradaTeclado:
                 if evento.key in self.teclas_movimento:
                     if evento.key not in self.teclas_movimento_pressionadas:
                         self._reiniciar_contagem_rapida()
-                        self.teclas_movimento_pressionadas[evento.key] = 0
+                        self.teclas_movimento_pressionadas[evento.key] = None
                         self._processar_movimento(evento.key)
+                        self._agendar_repeticao(
+                            evento.key,
+                            self.intervalo_movimento,
+                        )
                 else:
                     self._reiniciar_contagem_rapida()
                     self.interface_jogo.processar_tecla(evento.key)
             elif evento.type == pygame.KEYUP:
-                self.teclas_movimento_pressionadas.pop(evento.key, None)
+                self._soltar_tecla_movimento(evento.key)
             elif evento.type == pygame.WINDOWFOCUSLOST:
-                self.teclas_movimento_pressionadas.clear()
-                self.quadros_sem_entrada = 0
+                self._limpar_teclas_movimento()
+                self._quadro_ultima_entrada = self.agendador.quadro_atual
         return True
 
     def avancar_frame(self) -> None:
-        self.quadros_sem_entrada = min(
-            self.quadros_sem_entrada + 1,
-            self.atraso_repeticao_rapida,
-        )
-        self.quadros_desde_ultimo_movimento = min(
-            self.quadros_desde_ultimo_movimento + 1,
-            self.intervalo_movimento,
-        )
-        intervalo = (
-            self.intervalo_repeticao
-            if self._repeticao_rapida_ativa()
-            else self.intervalo_movimento
-        )
-        for tecla, quadros in tuple(self.teclas_movimento_pressionadas.items()):
-            quadros += 1
-            if quadros >= intervalo:
-                self._processar_movimento(tecla)
-                quadros = 0
-            self.teclas_movimento_pressionadas[tecla] = quadros
+        self.agendador.avancar_frame()
 
     def _reiniciar_contagem_rapida(self) -> None:
-        self.quadros_sem_entrada = 0
-        for tecla in self.teclas_movimento_pressionadas:
-            self.teclas_movimento_pressionadas[tecla] = 0
+        self._quadro_ultima_entrada = self.agendador.quadro_atual
+        for tecla in tuple(self.teclas_movimento_pressionadas):
+            self._agendar_repeticao(tecla, self.intervalo_movimento)
 
     def _repeticao_rapida_ativa(self) -> bool:
         return (
             bool(self.teclas_movimento_pressionadas)
-            and self.quadros_sem_entrada >= self.atraso_repeticao_rapida
+            and self.agendador.quadro_atual - self._quadro_ultima_entrada
+            >= self.atraso_repeticao_rapida
         )
 
     def _processar_movimento(self, tecla: int) -> bool:
         if (
             not self._repeticao_rapida_ativa()
-            and self.quadros_desde_ultimo_movimento < self.intervalo_movimento
+            and self._quadro_ultimo_movimento is not None
+            and self.agendador.quadro_atual - self._quadro_ultimo_movimento
+            < self.intervalo_movimento
         ):
             return False
 
@@ -86,5 +85,39 @@ class EntradaTeclado:
         if self.interface_jogo.selecao_atual is selecao_anterior:
             return False
 
-        self.quadros_desde_ultimo_movimento = 0
+        self._quadro_ultimo_movimento = self.agendador.quadro_atual
         return True
+
+    def _agendar_repeticao(self, tecla: int, intervalo: int) -> None:
+        agendamento_atual = self.teclas_movimento_pressionadas.get(tecla)
+        if agendamento_atual is not None:
+            self.agendador.cancelar(agendamento_atual)
+
+        if tecla not in self.teclas_movimento_pressionadas:
+            return
+
+        self.teclas_movimento_pressionadas[tecla] = self.agendador.agendar(
+            intervalo,
+            lambda: self._repetir_movimento(tecla),
+        )
+
+    def _repetir_movimento(self, tecla: int) -> None:
+        if tecla not in self.teclas_movimento_pressionadas:
+            return
+        self.teclas_movimento_pressionadas[tecla] = None
+        self._processar_movimento(tecla)
+        intervalo = (
+            self.intervalo_repeticao
+            if self._repeticao_rapida_ativa()
+            else self.intervalo_movimento
+        )
+        self._agendar_repeticao(tecla, intervalo)
+
+    def _soltar_tecla_movimento(self, tecla: int) -> None:
+        agendamento = self.teclas_movimento_pressionadas.pop(tecla, None)
+        if agendamento is not None:
+            self.agendador.cancelar(agendamento)
+
+    def _limpar_teclas_movimento(self) -> None:
+        for tecla in tuple(self.teclas_movimento_pressionadas):
+            self._soltar_tecla_movimento(tecla)
