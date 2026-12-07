@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING, Literal
 import pygame
 
 from src.compGrafica import compGrafica
+from src.elementos_interface import opcao_menu
 from src.entidades import entidades
+from src.observador_audio import NIVEIS_VOLUME
 from src.invocação import invocação
 from src.observador_visual import DestaqueCombate
 
@@ -47,6 +49,246 @@ class ComponenteTexto:
         elif alinhamento == "direita":
             posicao_x -= superficie_texto.get_width()
         tela.blit(superficie_texto, (round(posicao_x), round(y)))
+
+
+class ComponenteMenu:
+    niveis_volume = NIVEIS_VOLUME
+    cor_fundo = (24, 27, 35)
+    cor_painel = (38, 44, 58)
+    cor_texto = (235, 237, 242)
+    cor_selecao = (255, 255, 0)
+
+    def __init__(self) -> None:
+        self.fonte_titulo = pygame.font.Font(None, 72)
+        self.fonte_opcao = pygame.font.Font(None, 32)
+        self.fonte_pequena = pygame.font.Font(None, 18)
+
+    def atualizar_escala(self, largura: int, altura: int) -> None:
+        escala = min(largura / 1366, altura / 768)
+        self.fonte_opcao = pygame.font.Font(None, max(18, round(32 * escala)))
+        self.fonte_pequena = pygame.font.Font(None, max(12, round(18 * escala)))
+
+    def geometria_menu_inicial(
+        self,
+        tamanho_tela: tuple[int, int],
+        quantidade_opcoes: int,
+    ) -> list[pygame.Rect]:
+        largura, altura = tamanho_tela
+        largura_opcao = round(largura * 0.22)
+        altura_opcao = max(40, round(altura * 0.085))
+        y = round(altura * 0.68)
+        return [
+            pygame.Rect(
+                round(largura * (indice + 1) / (quantidade_opcoes + 1))
+                - largura_opcao // 2,
+                y,
+                largura_opcao,
+                altura_opcao,
+            )
+            for indice in range(quantidade_opcoes)
+        ]
+
+    def geometrias_configuracoes(
+        self,
+        tamanho_tela: tuple[int, int],
+    ) -> tuple[pygame.Rect, pygame.Rect]:
+        largura, altura = tamanho_tela
+        painel = pygame.Rect(
+            round(largura * 0.15),
+            round(altura * 0.22),
+            round(largura * 0.70),
+            round(altura * 0.56),
+        )
+        volume = pygame.Rect(
+            painel.x + round(painel.width * 0.10),
+            painel.y + round(painel.height * 0.39),
+            round(painel.width * 0.80),
+            max(44, round(painel.height * 0.18)),
+        )
+        voltar = pygame.Rect(
+            painel.centerx - round(painel.width * 0.16),
+            painel.y + round(painel.height * 0.72),
+            round(painel.width * 0.32),
+            max(40, round(painel.height * 0.15)),
+        )
+        return volume, voltar
+
+    def geometrias_menu_pausa(
+        self,
+        tamanho_tela: tuple[int, int],
+        quantidade_opcoes: int,
+    ) -> list[pygame.Rect]:
+        largura, altura = tamanho_tela
+        painel = pygame.Rect(
+            round(largura * 0.25),
+            round(altura * 0.24),
+            round(largura * 0.50),
+            round(altura * 0.52),
+        )
+        largura_opcao = round(painel.width * 0.68)
+        altura_opcao = max(40, round(painel.height * 0.13))
+        espacamento = painel.height * 0.16
+        y_inicial = painel.y + round(painel.height * 0.48)
+        return [
+            pygame.Rect(
+                painel.centerx - largura_opcao // 2,
+                round(y_inicial + indice * espacamento),
+                largura_opcao,
+                altura_opcao,
+            )
+            for indice in range(quantidade_opcoes)
+        ]
+
+    def desenhar_menu_inicial(
+        self,
+        tela: pygame.Surface,
+        opcoes: list[opcao_menu],
+    ) -> None:
+        tela.fill(self.cor_fundo)
+        largura, altura = tela.get_size()
+        self._desenhar_titulo(
+            tela,
+            "Ars Tactica",
+            (largura // 2, round(altura * 0.55)),
+        )
+        for opcao in opcoes:
+            self._desenhar_opcao(tela, opcao)
+
+    def desenhar_configuracoes(
+        self,
+        tela: pygame.Surface,
+        opcoes: list[opcao_menu],
+        volume_percentual: int,
+        modal: bool = False,
+    ) -> None:
+        largura, altura = tela.get_size()
+        if modal:
+            sobreposicao = pygame.Surface(tela.get_size(), pygame.SRCALPHA)
+            sobreposicao.fill((12, 14, 20, 190))
+            tela.blit(sobreposicao, (0, 0))
+        else:
+            tela.fill(self.cor_fundo)
+
+        painel = pygame.Rect(
+            round(largura * 0.15),
+            round(altura * 0.22),
+            round(largura * 0.70),
+            round(altura * 0.56),
+        )
+        pygame.draw.rect(tela, self.cor_painel, painel, border_radius=14)
+        self._desenhar_titulo(
+            tela,
+            "Configurações",
+            (painel.centerx, painel.y + round(painel.height * 0.19)),
+        )
+        opcao_volume, opcao_voltar = opcoes
+        retangulo_volume = pygame.Rect(
+            opcao_volume.x,
+            opcao_volume.y,
+            *opcao_volume.tamanho,
+        )
+        self._desenhar_foco(tela, opcao_volume)
+        self._desenhar_foco(tela, opcao_voltar)
+        self._desenhar_texto(
+            tela,
+            opcao_volume.texto,
+            (retangulo_volume.x + 12, retangulo_volume.centery),
+            "midleft",
+        )
+
+        x_inicio = retangulo_volume.x + round(retangulo_volume.width * 0.38)
+        x_fim = retangulo_volume.right - round(retangulo_volume.width * 0.10)
+        y_trilha = retangulo_volume.y + round(retangulo_volume.height * 0.42)
+        pygame.draw.line(tela, (125, 143, 170), (x_inicio, y_trilha), (x_fim, y_trilha), 4)
+        indice_selecionado = self.niveis_volume.index(volume_percentual)
+        for indice, nivel in enumerate(self.niveis_volume):
+            x = round(x_inicio + (x_fim - x_inicio) * indice / 4)
+            cor = self.cor_selecao if indice == indice_selecionado else (190, 199, 215)
+            pygame.draw.circle(tela, cor, (x, y_trilha), 9 if indice == indice_selecionado else 6)
+            superficie_nivel = self.fonte_pequena.render(
+                f"{nivel}%",
+                True,
+                self.cor_texto,
+            )
+            tela.blit(
+                superficie_nivel,
+                superficie_nivel.get_rect(center=(x, y_trilha + 24)),
+            )
+
+        self._desenhar_opcao(tela, opcao_voltar)
+
+    def desenhar_menu_pausa(
+        self,
+        tela: pygame.Surface,
+        opcoes: list[opcao_menu],
+    ) -> None:
+        largura, altura = tela.get_size()
+        sobreposicao = pygame.Surface(tela.get_size(), pygame.SRCALPHA)
+        sobreposicao.fill((12, 14, 20, 190))
+        tela.blit(sobreposicao, (0, 0))
+        painel = pygame.Rect(
+            round(largura * 0.25),
+            round(altura * 0.24),
+            round(largura * 0.50),
+            round(altura * 0.52),
+        )
+        pygame.draw.rect(tela, self.cor_painel, painel, border_radius=14)
+        self._desenhar_titulo(
+            tela,
+            "Menu",
+            (painel.centerx, painel.y + round(painel.height * 0.25)),
+        )
+        for opcao in opcoes:
+            self._desenhar_opcao(tela, opcao)
+
+    def _desenhar_titulo(
+        self,
+        tela: pygame.Surface,
+        texto: str,
+        centro: tuple[int, int],
+    ) -> None:
+        superficie = self.fonte_titulo.render(texto, True, self.cor_texto)
+        tela.blit(superficie, superficie.get_rect(center=centro))
+
+    def _desenhar_opcao(
+        self,
+        tela: pygame.Surface,
+        opcao: opcao_menu,
+    ) -> None:
+        retangulo = pygame.Rect(opcao.x, opcao.y, *opcao.tamanho)
+        if opcao.selecionado:
+            pygame.draw.rect(
+                tela,
+                (57, 70, 91),
+                retangulo,
+                border_radius=8,
+            )
+        self._desenhar_foco(tela, opcao)
+        self._desenhar_texto(tela, opcao.texto, retangulo.center)
+
+    def _desenhar_foco(
+        self,
+        tela: pygame.Surface,
+        opcao: opcao_menu,
+    ) -> None:
+        if opcao.selecionado:
+            pygame.draw.rect(
+                tela,
+                self.cor_selecao,
+                pygame.Rect(opcao.x, opcao.y, *opcao.tamanho),
+                width=2,
+                border_radius=8,
+            )
+
+    def _desenhar_texto(
+        self,
+        tela: pygame.Surface,
+        texto: str,
+        posicao: tuple[int, int],
+        ancora: str = "center",
+    ) -> None:
+        superficie = self.fonte_opcao.render(texto, True, self.cor_texto)
+        tela.blit(superficie, superficie.get_rect(**{ancora: posicao}))
 
 
 class ComponenteMaos:
@@ -405,6 +647,11 @@ class ComponenteMapa:
             (39, 58, 48),
             pygame.Rect(mapa.x, mapa.y, *mapa.tamanho),
         )
+        cores_terreno = {
+            "campo": (39, 58, 48),
+            "terreno_lento": (117, 99, 60),
+            "parede": (72, 75, 82),
+        }
         deslocamento_x, deslocamento_y = deslocamento_camera
         largura_viewport, altura_viewport = mapa.tamanho
         coluna_inicial = max(0, deslocamento_x // tamanho_celula)
@@ -437,9 +684,16 @@ class ComponenteMapa:
                 x = mapa.x + coluna * tamanho_celula - deslocamento_x
                 y = mapa.y + linha * tamanho_celula - deslocamento_y
                 retangulo = pygame.Rect(x, y, tamanho_celula, tamanho_celula)
+                indice = linha * colunas + coluna
+                tipo_terreno = mapa.grid_atributos[indice]
+                pygame.draw.rect(
+                    tela,
+                    cores_terreno.get(tipo_terreno, cores_terreno["campo"]),
+                    retangulo,
+                )
                 if celulas_validas is not None and (linha, coluna) in celulas_validas:
                     pygame.draw.rect(tela, (113, 145, 105), retangulo)
-                carta = mapa.grid_cartas[linha * colunas + coluna]
+                carta = mapa.grid_cartas[indice]
                 if carta:
                     pygame.draw.rect(tela, (85, 111, 85), retangulo, borda)
                 else:

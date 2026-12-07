@@ -78,6 +78,13 @@ class fim_turno(entidades):
         )
 
 
+class opcao_menu(entidades):
+    def __init__(self, identificador: str, texto: str) -> None:
+        super().__init__(0, 0, (0, 0))
+        self.identificador = identificador
+        self.texto = texto
+
+
 class mapa(entidades):
     def __init__(
         self,

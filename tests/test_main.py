@@ -3,8 +3,10 @@ from unittest.mock import Mock, patch
 
 import pygame
 
+import main as modulo_principal
 from main import handle_input
 from src.entrada_teclado import EntradaTeclado
+from src.interface import interface
 
 
 class KeyboardRepeatTests(unittest.TestCase):
@@ -166,6 +168,103 @@ class KeyboardRepeatTests(unittest.TestCase):
             self.entrada.avancar_frame()
 
         self.jogo.processar_tecla.assert_called_once_with(pygame.K_a)
+
+    def test_quit_event_still_stops_input_processing(self) -> None:
+        self.assertFalse(
+            self.processar_eventos(
+                pygame.event.Event(pygame.QUIT)
+            )
+        )
+
+    def test_main_stops_after_interface_requests_exit(self) -> None:
+        jogo = Mock()
+        jogo.encerrar_solicitado = False
+        tela = pygame.Surface((1366, 768))
+        relogio = Mock()
+
+        def solicitar_saida(_: EntradaTeclado) -> bool:
+            jogo.encerrar_solicitado = True
+            return True
+
+        with (
+            patch.object(modulo_principal.pygame, "init"),
+            patch.object(modulo_principal.pygame, "quit") as pygame_quit,
+            patch.object(modulo_principal.pygame.display, "set_caption"),
+            patch.object(
+                modulo_principal.pygame.display,
+                "set_mode",
+                return_value=tela,
+            ),
+            patch.object(
+                modulo_principal.pygame.display,
+                "get_surface",
+                return_value=tela,
+            ),
+            patch.object(modulo_principal.pygame.display, "flip"),
+            patch.object(
+                modulo_principal.pygame.time,
+                "Clock",
+                return_value=relogio,
+            ),
+            patch.object(modulo_principal, "interface", return_value=jogo),
+            patch.object(modulo_principal, "EntradaTeclado"),
+            patch.object(
+                modulo_principal,
+                "handle_input",
+                side_effect=solicitar_saida,
+            ),
+        ):
+            modulo_principal.main()
+
+        pygame_quit.assert_called_once_with()
+        jogo.desenhar.assert_not_called()
+        jogo.avancar_frame_turno.assert_not_called()
+
+    def test_main_stops_after_exit_option_is_selected_from_initial_menu(self) -> None:
+        jogo = interface(observador_audio=Mock())
+        tela = pygame.Surface((1366, 768))
+        relogio = Mock()
+
+        def selecionar_sair(_: EntradaTeclado) -> bool:
+            jogo.processar_tecla(pygame.K_a)
+            jogo.processar_tecla(pygame.K_RETURN)
+            return True
+
+        with (
+            patch.object(modulo_principal.pygame, "init"),
+            patch.object(modulo_principal.pygame, "quit") as pygame_quit,
+            patch.object(modulo_principal.pygame.display, "set_caption"),
+            patch.object(
+                modulo_principal.pygame.display,
+                "set_mode",
+                return_value=tela,
+            ),
+            patch.object(
+                modulo_principal.pygame.display,
+                "get_surface",
+                return_value=tela,
+            ),
+            patch.object(modulo_principal.pygame.display, "flip"),
+            patch.object(
+                modulo_principal.pygame.time,
+                "Clock",
+                return_value=relogio,
+            ),
+            patch.object(modulo_principal, "interface", return_value=jogo),
+            patch.object(modulo_principal, "EntradaTeclado"),
+            patch.object(
+                modulo_principal,
+                "handle_input",
+                side_effect=selecionar_sair,
+            ),
+            patch.object(jogo, "desenhar") as desenhar,
+            patch.object(jogo, "avancar_frame_turno") as avancar_frame,
+        ):
+            modulo_principal.main()
+
+        pygame_quit.assert_called_once_with()
+        desenhar.assert_not_called()
+        avancar_frame.assert_not_called()
 
 
 if __name__ == "__main__":

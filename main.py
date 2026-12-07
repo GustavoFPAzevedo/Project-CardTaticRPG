@@ -17,9 +17,9 @@ def main() -> None:
     entrada = EntradaTeclado(interface_jogo)
     running = True
 
-    while running:
+    while running and not interface_jogo.encerrar_solicitado:
         running = handle_input(entrada)
-        if running:
+        if running and not interface_jogo.encerrar_solicitado:
             tela_atual = pygame.display.get_surface()
             if tela_atual is None:
                 raise RuntimeError("A janela do jogo não possui uma superfície ativa.")

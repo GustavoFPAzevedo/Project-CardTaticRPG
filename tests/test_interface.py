@@ -16,6 +16,8 @@ from src.estados_interface import (
     EstadoEstrategiaNeutra,
     EstadoEstrategiaOponente,
     EstadoEstrategiaOfensiva,
+    EstadoMenuInicial as EstadoMenuInicial_modulo,
+    EstadoMenuPausa as EstadoMenuPausa_modulo,
     EstadoPartida as EstadoPartida_modulo,
     EstadoPosicionamento as EstadoPosicionamento_modulo,
     EstadoPosicionamentoInvocacao as EstadoPosicionamentoInvocacao_modulo,
@@ -23,6 +25,7 @@ from src.estados_interface import (
     EstadoBatalha as EstadoBatalha_modulo,
     EstadoTurnoOponente as EstadoTurnoOponente_modulo,
 )
+from src.entrada_teclado import EntradaTeclado
 from src.interface import EstadoPartida, EstadoPosicionamento, celula_mapa, interface
 from src.invocação import invocação
 from src.observador_visual import DestaqueCombate
@@ -33,6 +36,7 @@ class PlacementStateTests(unittest.TestCase):
     def setUp(self) -> None:
         self.observador_audio = Mock()
         self.jogo = interface(observador_audio=self.observador_audio)
+        self.jogo.processar_tecla(pygame.K_RETURN)
 
     def contar_invocacoes_de_cartas_em_campo(self) -> int:
         return sum(
@@ -64,6 +68,213 @@ class PlacementStateTests(unittest.TestCase):
     def test_interface_states_keep_legacy_exports(self) -> None:
         self.assertIs(EstadoPartida, EstadoPartida_modulo)
         self.assertIs(EstadoPosicionamento, EstadoPosicionamento_modulo)
+
+    def test_initial_menu_precedes_placement_and_does_not_deal_hands(self) -> None:
+        jogo = interface(observador_audio=Mock())
+
+        self.assertIsInstance(jogo.estado_atual, EstadoMenuInicial_modulo)
+        self.assertEqual(jogo.mao_jogador.cartas, [])
+        self.assertEqual(jogo.mao_oponente.cartas, [])
+
+        jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertIsInstance(jogo.estado_atual, EstadoPosicionamento_modulo)
+        self.assertEqual(jogo.mao_jogador.cartas, [])
+        self.assertEqual(jogo.mao_oponente.cartas, [])
+
+    def test_initial_menu_draws_centered_title_and_responsive_options(self) -> None:
+        jogo = interface(observador_audio=Mock())
+        jogo.atualizar_tamanho((800, 600))
+        tela = pygame.Surface((800, 600))
+        with (
+            patch.object(
+                jogo.componente_menu,
+                "_desenhar_titulo",
+                wraps=jogo.componente_menu._desenhar_titulo,
+            ) as desenhar_titulo,
+            patch.object(
+                jogo.componente_menu,
+                "_desenhar_texto",
+                wraps=jogo.componente_menu._desenhar_texto,
+            ) as desenhar_texto,
+        ):
+            jogo.desenhar(tela)
+
+        desenhar_titulo.assert_called_once_with(
+            tela,
+            "Ars Tactica",
+            (400, 330),
+        )
+        self.assertEqual(
+            [opcao.x + opcao.tamanho[0] // 2 for opcao in jogo.opcoes_menu_inicial],
+            [200, 400, 600],
+        )
+        self.assertEqual(
+            [chamada.args[1] for chamada in desenhar_texto.call_args_list],
+            ["Iniciar", "Configurações", "Sair"],
+        )
+        opcao_focada = jogo.opcoes_menu_inicial[0]
+        self.assertEqual(
+            tela.get_at(
+                (
+                    opcao_focada.x + opcao_focada.tamanho[0] // 2,
+                    opcao_focada.y,
+                )
+            )[:3],
+            jogo.componente_menu.cor_selecao,
+        )
+
+        jogo.atualizar_tamanho((1200, 900))
+        self.assertEqual(
+            [opcao.x + opcao.tamanho[0] // 2 for opcao in jogo.opcoes_menu_inicial],
+            [300, 600, 900],
+        )
+
+    def test_settings_slider_and_pause_popup_draw_focus_and_volume_level(self) -> None:
+        jogo = interface(observador_audio=Mock())
+        jogo.atualizar_tamanho((800, 600))
+        tela = pygame.Surface((800, 600))
+        opcao_volume = jogo.opcoes_configuracoes[0]
+        opcao_volume.selecionado = True
+        jogo.componente_menu.desenhar_configuracoes(
+            tela,
+            jogo.opcoes_configuracoes,
+            75,
+        )
+
+        x_inicio = opcao_volume.x + round(opcao_volume.tamanho[0] * 0.38)
+        x_fim = (
+            opcao_volume.x
+            + opcao_volume.tamanho[0]
+            - round(opcao_volume.tamanho[0] * 0.10)
+        )
+        x_nivel_75 = round(x_inicio + (x_fim - x_inicio) * 0.75)
+        y_trilha = opcao_volume.y + round(opcao_volume.tamanho[1] * 0.42)
+        self.assertEqual(
+            tela.get_at((x_nivel_75, y_trilha))[:3],
+            jogo.componente_menu.cor_selecao,
+        )
+
+        tela.fill((100, 100, 100))
+        jogo.componente_menu.desenhar_configuracoes(
+            tela,
+            jogo.opcoes_configuracoes,
+            75,
+            modal=True,
+        )
+        self.assertNotEqual(tela.get_at((0, 0))[:3], (100, 100, 100))
+
+        opcao_pausa = jogo.opcoes_menu_pausa[0]
+        opcao_pausa.selecionado = True
+        jogo.componente_menu.desenhar_menu_pausa(tela, jogo.opcoes_menu_pausa)
+        self.assertEqual(
+            tela.get_at(
+                (
+                    opcao_pausa.x + opcao_pausa.tamanho[0] // 2,
+                    opcao_pausa.y,
+                )
+            )[:3],
+            jogo.componente_menu.cor_selecao,
+        )
+
+    def test_menu_navigation_uses_selector_and_repeats_held_keys(self) -> None:
+        jogo = interface(observador_audio=Mock())
+        entrada = EntradaTeclado(jogo)
+        with patch(
+            "src.entrada_teclado.pygame.event.get",
+            return_value=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_d)],
+        ):
+            entrada.processar_eventos()
+
+        self.assertIs(jogo.selecao_atual, jogo.opcoes_menu_inicial[1])
+        for _ in range(entrada.intervalo_movimento):
+            entrada.avancar_frame()
+        self.assertIs(jogo.selecao_atual, jogo.opcoes_menu_inicial[2])
+
+        with patch(
+            "src.entrada_teclado.pygame.event.get",
+            return_value=[pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN)],
+        ):
+            entrada.processar_eventos()
+        self.assertTrue(jogo.encerrar_solicitado)
+
+    def test_settings_use_keyboard_to_focus_back_and_adjust_volume(self) -> None:
+        observador_audio = Mock()
+        jogo = interface(observador_audio=observador_audio)
+        jogo.processar_tecla(pygame.K_d)
+        jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIs(jogo.selecao_atual, jogo.opcoes_configuracoes[0])
+
+        jogo.processar_tecla(pygame.K_a)
+        self.assertEqual(jogo.nivel_volume, 75)
+        observador_audio.definir_volume.assert_called_once_with(75)
+
+        jogo.processar_tecla(pygame.K_s)
+        self.assertIs(jogo.selecao_atual, jogo.opcoes_configuracoes[1])
+        jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIsInstance(jogo.estado_atual, EstadoMenuInicial_modulo)
+        self.assertIs(jogo.selecao_atual, jogo.opcoes_menu_inicial[1])
+
+    def test_escape_opens_pause_and_restores_game_selection_and_hud(self) -> None:
+        jogo = interface(observador_audio=Mock())
+        jogo.processar_tecla(pygame.K_RETURN)
+        jogo.processar_tecla(pygame.K_RETURN)
+        selecao_anterior = jogo.mao_jogador.cartas[0]
+        jogo.ui_visivel = True
+        jogo.foco_ui = True
+        jogo._selecionar(selecao_anterior)
+
+        jogo.processar_tecla(pygame.K_ESCAPE)
+        self.assertIsInstance(jogo.estado_atual, EstadoMenuPausa_modulo)
+        self.assertIs(jogo.selecao_atual, jogo.opcoes_menu_pausa[0])
+
+        jogo.processar_tecla(pygame.K_ESCAPE)
+        self.assertIs(jogo.estado_atual, jogo.estado_turno_jogador)
+        self.assertIs(jogo.selecao_atual, selecao_anterior)
+        self.assertTrue(jogo.ui_visivel)
+        self.assertTrue(jogo.foco_ui)
+
+    def test_pause_settings_are_modal_and_retain_volume_and_return_context(self) -> None:
+        observador_audio = Mock()
+        jogo = interface(observador_audio=observador_audio)
+        jogo.processar_tecla(pygame.K_RETURN)
+        jogo.processar_tecla(pygame.K_RETURN)
+        selecao_anterior = jogo.selecao_atual
+        ui_visivel_anterior = jogo.ui_visivel
+        foco_ui_anterior = jogo.foco_ui
+
+        jogo.processar_tecla(pygame.K_ESCAPE)
+        jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIs(jogo.estado_atual, jogo.estado_configuracoes_pausa)
+        jogo.processar_tecla(pygame.K_a)
+        self.assertEqual(jogo.nivel_volume, 75)
+        observador_audio.definir_volume.assert_called_once_with(75)
+
+        tela = pygame.Surface((800, 600))
+        jogo.desenhar(tela)
+        jogo.processar_tecla(pygame.K_s)
+        jogo.processar_tecla(pygame.K_RETURN)
+        self.assertIs(jogo.estado_atual, jogo.estado_menu_pausa)
+        self.assertEqual(jogo.nivel_volume, 75)
+
+        jogo.processar_tecla(pygame.K_RETURN)
+        jogo.processar_tecla(pygame.K_ESCAPE)
+        self.assertIs(jogo.estado_atual, jogo.estado_menu_pausa)
+        jogo.processar_tecla(pygame.K_ESCAPE)
+        self.assertIs(jogo.estado_atual, jogo.estado_turno_jogador)
+        self.assertIs(jogo.selecao_atual, selecao_anterior)
+        self.assertEqual(jogo.ui_visivel, ui_visivel_anterior)
+        self.assertEqual(jogo.foco_ui, foco_ui_anterior)
+
+    def test_pause_exit_requests_controlled_shutdown(self) -> None:
+        jogo = interface(observador_audio=Mock())
+        jogo.processar_tecla(pygame.K_RETURN)
+        jogo.processar_tecla(pygame.K_RETURN)
+        jogo.processar_tecla(pygame.K_ESCAPE)
+        jogo.processar_tecla(pygame.K_s)
+        jogo.processar_tecla(pygame.K_RETURN)
+
+        self.assertTrue(jogo.encerrar_solicitado)
 
     def iniciar_posicionamento_invocacao(self) -> invocação:
         self.jogo.processar_tecla(pygame.K_RETURN)
@@ -108,6 +319,11 @@ class PlacementStateTests(unittest.TestCase):
             linha * self.jogo.colunas_mapa + coluna
         ] = ocupante
         return celula
+
+    def usar_terreno_normal_no_teste(self) -> None:
+        self.jogo.mapa_jogo.grid_atributos = ["campo"] * (
+            self.jogo.colunas_mapa * self.jogo.linhas_mapa
+        )
 
     def adicionar_invocacao(
         self,
@@ -386,6 +602,41 @@ class PlacementStateTests(unittest.TestCase):
             )
         )
         self.assertEqual(self.jogo.mapa_jogo.tamanho, (683, 384))
+
+    def test_map_starts_with_exact_terrain_matrix_and_valid_wizard_cells(
+        self,
+    ) -> None:
+        expected = [
+            self.jogo.tipos_terreno[value]
+            for row in self.jogo.linhas_terreno_inicial
+            for value in row
+        ]
+
+        self.assertEqual(len(expected), 400)
+        self.assertEqual(self.jogo.mapa_jogo.grid_atributos, expected)
+        self.assertEqual(expected.count("campo"), 333)
+        self.assertEqual(expected.count("parede"), 22)
+        self.assertEqual(expected.count("terreno_lento"), 45)
+
+        self.assertTrue(
+            self.jogo._celula_valida(
+                self.jogo.selecao_atual.linha,
+                self.jogo.selecao_atual.coluna,
+            )
+        )
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        coordenadas_oponente = self.jogo._coordenadas_da_invocacao(
+            self.jogo.torre_oponente,
+        )
+        self.assertIsNotNone(coordenadas_oponente)
+        indice_oponente = (
+            coordenadas_oponente[0] * self.jogo.colunas_mapa
+            + coordenadas_oponente[1]
+        )
+        self.assertEqual(
+            self.jogo.mapa_jogo.grid_atributos[indice_oponente],
+            "campo",
+        )
 
     def test_map_zoom_levels_persist_when_resizing_window(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
@@ -690,6 +941,56 @@ class PlacementStateTests(unittest.TestCase):
             )
 
         self.assertLess(draw_text.call_count, len(self.jogo.celulas_mapa))
+
+    def test_map_renderer_distinguishes_terrain_under_entities_and_overlays(
+        self,
+    ) -> None:
+        from src.elementos_interface import mapa as mapa_modulo
+
+        carta = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Terreno lento",
+        )
+        campo = mapa_modulo(
+            0,
+            0,
+            (135, 45),
+            ["campo", "terreno_lento", "parede"],
+            ["", carta, ""],
+        )
+        tela = pygame.Surface((135, 45))
+        componente_mapa = self.jogo.componente_mapa
+
+        def desenhar_com_zoom(tamanho_celula: int) -> None:
+            with patch.object(self.jogo.componente_texto, "desenhar"):
+                componente_mapa.desenhar(
+                    tela,
+                    campo,
+                    3,
+                    1,
+                    (135, 45),
+                    tamanho_celula,
+                    (0, 0),
+                    celula_selecionada=self.jogo.celulas_mapa[1],
+                    celulas_validas={(0, 0)},
+                )
+
+        desenhar_com_zoom(45)
+        cores_zoom_padrao = [
+            tuple(tela.get_at((coluna * 45 + 22, 22))[:3])
+            for coluna in range(3)
+        ]
+        self.assertEqual(cores_zoom_padrao[0], (113, 145, 105))
+        self.assertEqual(cores_zoom_padrao[1], (117, 99, 60))
+        self.assertEqual(cores_zoom_padrao[2], (72, 75, 82))
+        self.assertEqual(tuple(tela.get_at((45, 1))[:3]), (255, 255, 0))
+
+        desenhar_com_zoom(30)
+        cores_zoom_reduzido = [
+            tuple(tela.get_at((coluna * 30 + 15, 15))[:3])
+            for coluna in range(3)
+        ]
+        self.assertEqual(cores_zoom_reduzido, cores_zoom_padrao)
 
     def test_map_hides_coordinates_and_fades_empty_cell_borders(self) -> None:
         campo = mapa_modulo(0, 0, (20, 20), ["campo"], [""])
@@ -1832,12 +2133,68 @@ class PlacementStateTests(unittest.TestCase):
         linha, coluna = feiticeira.linha - 1, feiticeira.coluna - 1
         indice = linha * self.jogo.colunas_mapa + coluna
 
+        self.jogo.mapa_jogo.grid_atributos[indice] = "terreno_lento"
+        self.assertTrue(self.jogo._celula_valida_invocacao(linha, coluna))
+
+        self.jogo.mapa_jogo.grid_atributos[indice] = "parede"
+        self.assertFalse(self.jogo._celula_valida_invocacao(linha, coluna))
+
         self.jogo.mapa_jogo.grid_atributos[indice] = "agua"
         self.assertFalse(self.jogo._celula_valida_invocacao(linha, coluna))
 
         self.jogo.mapa_jogo.grid_atributos[indice] = "campo"
         self.jogo.mapa_jogo.grid_cartas[indice] = "ocupada"
         self.assertFalse(self.jogo._celula_valida_invocacao(linha, coluna))
+
+    def test_walls_are_unreachable_and_routes_can_go_around_them(self) -> None:
+        colunas = self.jogo.colunas_mapa
+        self.jogo.mapa_jogo.grid_atributos = [
+            "campo"
+        ] * (colunas * self.jogo.linhas_mapa)
+        self.jogo.mapa_jogo.grid_cartas = [
+            ""
+        ] * (colunas * self.jogo.linhas_mapa)
+        parede = (5, 4)
+        self.jogo.mapa_jogo.grid_atributos[
+            parede[0] * colunas + parede[1]
+        ] = "parede"
+        origem = self.jogo.celulas_mapa[5 * colunas + 3]
+        destino = self.jogo.celulas_mapa[5 * colunas + 5]
+
+        custos = self.jogo._custos_movimento(
+            origem,
+            None,
+            {(destino.linha, destino.coluna)},
+        )
+        caminho = self.jogo._caminho_movimento(origem, destino, 10)
+
+        self.assertNotIn(parede, custos)
+        self.assertTrue(caminho)
+        self.assertNotIn(
+            parede,
+            {(celula.linha, celula.coluna) for celula in caminho},
+        )
+        self.assertFalse(self.jogo._celula_livre(*parede))
+
+    def test_wall_barrier_cannot_be_crossed(self) -> None:
+        colunas = self.jogo.colunas_mapa
+        self.jogo.mapa_jogo.grid_atributos = [
+            "campo"
+        ] * (colunas * self.jogo.linhas_mapa)
+        self.jogo.mapa_jogo.grid_cartas = [
+            ""
+        ] * (colunas * self.jogo.linhas_mapa)
+        for coluna in range(colunas):
+            self.jogo.mapa_jogo.grid_atributos[5 * colunas + coluna] = "parede"
+        origem = self.jogo.celulas_mapa[4 * colunas]
+
+        custos = self.jogo._custos_movimento(
+            origem,
+            None,
+            {(6, 0)},
+        )
+
+        self.assertNotIn((6, 0), custos)
 
     def test_movement_reach_uses_orthogonal_and_diagonal_costs(self) -> None:
         origem = self.ocupar_celula(2, 3, "carta")
@@ -1852,6 +2209,131 @@ class PlacementStateTests(unittest.TestCase):
         } | {(2, 1), (2, 5), (0, 3), (4, 3)}
         self.assertEqual(alcançaveis, esperadas)
         self.assertNotIn((1, 5), alcançaveis)
+
+    def test_slow_terrain_requires_one_and_a_half_orthogonal_movement(self) -> None:
+        colunas = self.jogo.colunas_mapa
+        self.jogo.mapa_jogo.grid_atributos = [
+            "campo"
+        ] * (colunas * self.jogo.linhas_mapa)
+        origem = self.jogo.celulas_mapa[5 * colunas + 5]
+        self.jogo.mapa_jogo.grid_atributos[5 * colunas + 6] = "terreno_lento"
+        self.jogo.mapa_jogo.grid_atributos[5 * colunas + 7] = "campo"
+
+        com_dois_movimentos = self.jogo._custos_movimento(origem, 2)
+        com_tres_movimentos = self.jogo._custos_movimento(origem, 3)
+
+        self.assertEqual(com_dois_movimentos[(5, 6)], 1.5)
+        self.assertNotIn((5, 7), com_dois_movimentos)
+        self.assertEqual(com_tres_movimentos[(5, 7)], 2.5)
+
+    def test_diagonal_cost_is_two_on_normal_and_three_on_slow_terrain(
+        self,
+    ) -> None:
+        colunas = self.jogo.colunas_mapa
+        self.jogo.mapa_jogo.grid_atributos = [
+            "campo"
+        ] * (colunas * self.jogo.linhas_mapa)
+        origem = self.jogo.celulas_mapa[5 * colunas + 5]
+        self.jogo.mapa_jogo.grid_atributos[5 * colunas + 6] = (
+            "terreno_lento"
+        )
+        self.jogo.mapa_jogo.grid_atributos[6 * colunas + 6] = (
+            "terreno_lento"
+        )
+        self.jogo.mapa_jogo.grid_atributos[6 * colunas + 5] = "parede"
+        celula_normal = (4, 6)
+
+        custos_dois = self.jogo._custos_movimento(origem, 2)
+        custos_tres = self.jogo._custos_movimento(origem, 3)
+
+        self.assertEqual(custos_dois[celula_normal], 2)
+        self.assertNotIn((6, 6), custos_dois)
+        self.assertEqual(custos_tres[(6, 6)], 3)
+
+    def test_opponent_route_and_advance_use_entered_terrain_costs(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        colunas = self.jogo.colunas_mapa
+        self.jogo.mapa_jogo.grid_atributos = [
+            "parede"
+        ] * (colunas * self.jogo.linhas_mapa)
+        self.jogo.mapa_jogo.grid_cartas = [
+            ""
+        ] * (colunas * self.jogo.linhas_mapa)
+        for coluna in range(5, 10):
+            self.jogo.mapa_jogo.grid_atributos[5 * colunas + coluna] = (
+                "campo"
+            )
+        self.jogo.mapa_jogo.grid_atributos[5 * colunas + 8] = (
+            "terreno_lento"
+        )
+        attacker = invocação(
+            0, 0, (1, 1), hp=8, movimento=3, ataque=1, defesa=0,
+            nomeDaCarta="Atacante",
+        )
+        target = invocação(
+            0, 0, (1, 1), hp=8, movimento=0, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(
+            attacker,
+            5,
+            5,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(
+            target,
+            5,
+            9,
+            self.jogo.invocacoes_jogador,
+        )
+
+        self.assertEqual(self.jogo._distancia_rota_legal(attacker, target), 4.5)
+        plano = self.jogo._calcular_avanco_oponente(attacker, target)
+
+        self.assertIsNotNone(plano)
+        self.assertEqual((plano[0].linha, plano[0].coluna), (5, 7))
+        self.assertEqual(plano[1], 2)
+
+        self.jogo.mapa_jogo.grid_atributos[5 * colunas + 6] = "parede"
+
+        self.assertEqual(
+            self.jogo._distancia_rota_legal(attacker, target),
+            math.inf,
+        )
+        self.assertIsNone(self.jogo._calcular_avanco_oponente(attacker, target))
+
+    def test_opponent_advance_finds_an_alternative_route_around_a_wall(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
+        attacker = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Atacante",
+        )
+        target = invocação(
+            0, 0, (1, 1), hp=8, movimento=0, ataque=1, defesa=0,
+            nomeDaCarta="Alvo",
+        )
+        self.adicionar_invocacao(
+            attacker,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.adicionar_invocacao(
+            target,
+            10,
+            14,
+            self.jogo.invocacoes_jogador,
+        )
+        self.jogo.mapa_jogo.grid_atributos[
+            10 * self.jogo.colunas_mapa + 11
+        ] = "parede"
+
+        self.assertTrue(math.isfinite(self.jogo._distancia_rota_legal(attacker, target)))
+        plano = self.jogo._calcular_avanco_oponente(attacker, target)
+
+        self.assertIsNotNone(plano)
+        self.assertNotEqual((plano[0].linha, plano[0].coluna), (10, 11))
 
     def test_route_costs_support_other_origins_and_occupied_terminal_cells(self) -> None:
         colunas = self.jogo.colunas_mapa
@@ -2205,6 +2687,7 @@ class PlacementStateTests(unittest.TestCase):
         for movimento, energia_atual in ((0, 2), (3, 0)):
             with self.subTest(movimento=movimento, energia=energia_atual):
                 self.jogo = interface(observador_audio=Mock())
+                self.jogo.processar_tecla(pygame.K_RETURN)
                 _, origem = self.posicionar_invocacao_no_campo(movimento)
                 self.jogo.energia_jogador.energia_atual = energia_atual
 
@@ -2855,6 +3338,7 @@ class PlacementStateTests(unittest.TestCase):
 
     def test_infantry_closes_legal_route_gaps_larger_than_five(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
         frente = invocação(
             0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
             nomeDaCarta="Frente",
@@ -2897,10 +3381,45 @@ class PlacementStateTests(unittest.TestCase):
             5,
         )
 
+    def test_slow_terrain_counts_toward_the_infantry_formation_limit(self) -> None:
+        self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
+        frente = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Frente",
+        )
+        retaguarda = invocação(
+            0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
+            nomeDaCarta="Retaguarda",
+        )
+        self.adicionar_invocacao(frente, 10, 5, self.jogo.invocacoes_oponente)
+        self.adicionar_invocacao(
+            retaguarda,
+            10,
+            10,
+            self.jogo.invocacoes_oponente,
+        )
+        self.jogo.mapa_jogo.grid_atributos[
+            10 * self.jogo.colunas_mapa + 7
+        ] = "terreno_lento"
+        self.jogo.estrategia_oponente = EstadoEstrategiaNeutra()
+        self.jogo.energia_oponente.energia_atual = 1
+
+        self.assertEqual(
+            self.jogo._distancia_rota_legal(retaguarda, frente),
+            5.5,
+        )
+        plano = self.jogo._proximo_plano_movimento_oponente()
+
+        self.assertIsNotNone(plano)
+        self.assertIs(plano[0], retaguarda)
+        self.assertIsNone(plano[1])
+
     def test_infantry_at_five_route_cost_does_not_need_formation_movement(
         self,
     ) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
         frente = invocação(
             0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
             nomeDaCarta="Frente",
@@ -2975,6 +3494,7 @@ class PlacementStateTests(unittest.TestCase):
         self,
     ) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
         infantry = [
             invocação(
                 0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
@@ -3029,6 +3549,7 @@ class PlacementStateTests(unittest.TestCase):
 
     def test_infantry_uses_two_distinct_wizard_advances_with_budget(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
         infantry = [
             invocação(
                 0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
@@ -3244,6 +3765,7 @@ class PlacementStateTests(unittest.TestCase):
 
     def test_multiple_infantry_losses_assign_separate_reserves(self) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
         units = [
             invocação(
                 0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
@@ -3294,6 +3816,7 @@ class PlacementStateTests(unittest.TestCase):
         self,
     ) -> None:
         self.jogo.processar_tecla(pygame.K_RETURN)
+        self.usar_terreno_normal_no_teste()
         frente = invocação(
             0, 0, (1, 1), hp=8, movimento=2, ataque=1, defesa=0,
             nomeDaCarta="Frente",

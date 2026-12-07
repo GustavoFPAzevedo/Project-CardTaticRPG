@@ -11,6 +11,7 @@ from src.agendador_acoes import AgendadorAcoes
 from src.componentes_interface import (
     ComponenteBrilho,
     ComponenteCartaHUD,
+    ComponenteMenu,
     ComponenteMaos,
     ComponenteMapa,
     ComponenteRecursos,
@@ -24,14 +25,18 @@ from src.elementos_interface import (
     fim_turno,
     mao,
     mapa,
+    opcao_menu,
 )
 from src.estados_interface import (
     EstadoInterface,
     EstadoBatalha,
+    EstadoConfiguracoes,
     EstadoEstrategiaDefensiva,
     EstadoEstrategiaNeutra,
     EstadoEstrategiaOfensiva,
     EstadoEstrategiaOponente,
+    EstadoMenuInicial,
+    EstadoMenuPausa,
     EstadoPosicionamento,
     EstadoPosicionamentoInvocacao,
     EstadoResultadoPartida,
@@ -39,6 +44,7 @@ from src.estados_interface import (
     EstadoTurnoOponente,
 )
 from src.observador_audio import ObservadorAudio
+from src.observador_audio import NIVEIS_VOLUME
 from src.observador_foco_mapa import ObservadorFocoMapa
 from src.observador_visual import DestaqueCombate, ObservadorVisualCombate
 
@@ -49,6 +55,33 @@ from src.torre import torre
 
 
 class interface:
+    linhas_terreno_inicial = (
+        "00000000000000022000",
+        "00000000000000022200",
+        "00000000000000222000",
+        "00000000000000220000",
+        "00000000000002221000",
+        "00000000000022010000",
+        "00000000000122001000",
+        "00000000011220001000",
+        "00000000122200000100",
+        "00000001222000000000",
+        "00000112220000000001",
+        "00000022000000000010",
+        "00002220000000001100",
+        "00222200000000010000",
+        "02222000000000000000",
+        "22220000000010000000",
+        "00000000000100000000",
+        "00000000001000000000",
+        "00000000001000000000",
+        "00000000001000000000",
+    )
+    tipos_terreno = {
+        "0": "campo",
+        "1": "parede",
+        "2": "terreno_lento",
+    }
     colunas_mapa = 20
     linhas_mapa = 20
     linhas_zona_posicionamento_inicial = 4
@@ -80,9 +113,11 @@ class interface:
             if observador_audio is not None
             else ObservadorAudio()
         )
+        self.nivel_volume = 100
         self.componente_texto = ComponenteTexto()
         self.componente_maos = ComponenteMaos(self.componente_texto)
         self.componente_carta_hud = ComponenteCartaHUD(self.componente_texto)
+        self.componente_menu = ComponenteMenu()
         self.componente_recursos = ComponenteRecursos(self.componente_texto)
         self.componente_mapa = ComponenteMapa(self.componente_texto)
         self.componente_brilho = ComponenteBrilho()
@@ -132,11 +167,16 @@ class interface:
             tuple[entidades, Callable[[], None]] | None
         ) = None
         quantidade_celulas = self.colunas_mapa * self.linhas_mapa
+        terrenos_iniciais = [
+            self.tipos_terreno[terreno]
+            for linha in self.linhas_terreno_inicial
+            for terreno in linha
+        ]
         self.mapa_jogo = mapa(
             0,
             0,
             (0, 0),
-            ["campo"] * quantidade_celulas,
+            terrenos_iniciais,
             [""] * quantidade_celulas,
         )
         self.celulas_mapa = [
@@ -166,13 +206,41 @@ class interface:
         self.selecao_mapa = self.selecao_atual
         self.selecao_ui: entidades | None = None
         self.selecao_atual.selecionado = True
+        self.opcoes_menu_inicial = [
+            opcao_menu("iniciar", "Iniciar"),
+            opcao_menu("configuracoes", "Configurações"),
+            opcao_menu("sair", "Sair"),
+        ]
+        self.opcoes_configuracoes = [
+            opcao_menu("volume", "Volume"),
+            opcao_menu("voltar", "Voltar"),
+        ]
+        self.opcoes_menu_pausa = [
+            opcao_menu("configuracoes", "Configurações"),
+            opcao_menu("sair", "Sair"),
+        ]
         self.estado_posicionamento = EstadoPosicionamento()
+        self.estado_menu_inicial = EstadoMenuInicial(self.opcoes_menu_inicial)
+        self.estado_menu_pausa = EstadoMenuPausa(self.opcoes_menu_pausa)
+        self.estado_configuracoes_menu = EstadoConfiguracoes(
+            self.opcoes_configuracoes,
+            self.estado_menu_inicial,
+            self.opcoes_menu_inicial[1],
+        )
+        self.estado_configuracoes_pausa = EstadoConfiguracoes(
+            self.opcoes_configuracoes,
+            self.estado_menu_pausa,
+            self.opcoes_menu_pausa[0],
+            modal=True,
+        )
         self.estado_turno_jogador = EstadoTurnoJogador()
         self.estado_turno_oponente = EstadoTurnoOponente(self.agendador)
         self.estado_partida = self.estado_turno_jogador
-        self.estado_atual: EstadoInterface = self.estado_posicionamento
+        self.estado_atual: EstadoInterface = self.estado_menu_inicial
         self.posicao_feiticeira: celula_mapa | None = None
+        self.encerrar_solicitado = False
         self.atualizar_tamanho((1366, 768))
+        self._selecionar(self.opcoes_menu_inicial[0])
 
     @staticmethod
     def _criar_superficie(
@@ -192,6 +260,7 @@ class interface:
 
         self.tamanho_tela = (largura, altura)
         self.componente_texto.atualizar_escala(largura, altura)
+        self.componente_menu.atualizar_escala(largura, altura)
 
         self._definir_geometria(
             self.mao_oponente,
@@ -270,6 +339,34 @@ class interface:
         self._posicionar_celulas_mapa()
         self._posicionar_cartas(self.mao_oponente, 0.42, 0.52)
         self._posicionar_cartas_jogador()
+        self._posicionar_opcoes_menu()
+
+    def _posicionar_opcoes_menu(self) -> None:
+        retangulos = self.componente_menu.geometria_menu_inicial(
+            self.tamanho_tela,
+            len(self.opcoes_menu_inicial),
+        )
+        for opcao, retangulo in zip(self.opcoes_menu_inicial, retangulos):
+            opcao.x, opcao.y = retangulo.topleft
+            opcao.tamanho = retangulo.size
+
+        volume, voltar = self.componente_menu.geometrias_configuracoes(
+            self.tamanho_tela,
+        )
+        for opcao, retangulo in zip(
+            self.opcoes_configuracoes,
+            (volume, voltar),
+        ):
+            opcao.x, opcao.y = retangulo.topleft
+            opcao.tamanho = retangulo.size
+
+        retangulos_pausa = self.componente_menu.geometrias_menu_pausa(
+            self.tamanho_tela,
+            len(self.opcoes_menu_pausa),
+        )
+        for opcao, retangulo in zip(self.opcoes_menu_pausa, retangulos_pausa):
+            opcao.x, opcao.y = retangulo.topleft
+            opcao.tamanho = retangulo.size
 
     def _definir_zoom_mapa(self, nivel: int) -> None:
         if nivel not in self.fatores_zoom_mapa:
@@ -448,6 +545,27 @@ class interface:
         ):
             self.observador_audio.notificar_movimento()
 
+    def _iniciar_partida(self) -> None:
+        self.estado_atual = self.estado_posicionamento
+        self.ui_visivel = False
+        self.foco_ui = False
+        if self.selecao_atual is not self.selecao_mapa:
+            self._selecionar(self.selecao_mapa)
+
+    def solicitar_encerramento(self) -> None:
+        self.encerrar_solicitado = True
+
+    def _ajustar_volume(self, tecla: int) -> None:
+        indice_atual = NIVEIS_VOLUME.index(self.nivel_volume)
+        if tecla == pygame.K_a:
+            indice_novo = max(0, indice_atual - 1)
+        elif tecla == pygame.K_d:
+            indice_novo = min(len(NIVEIS_VOLUME) - 1, indice_atual + 1)
+        else:
+            return
+        self.nivel_volume = NIVEIS_VOLUME[indice_novo]
+        self.observador_audio.definir_volume(self.nivel_volume)
+
     def _celula_valida(self, linha: int, coluna: int) -> bool:
         primeira_linha_valida = (
             self.linhas_mapa - self.linhas_zona_posicionamento_inicial
@@ -465,7 +583,7 @@ class interface:
 
         indice = linha * self.colunas_mapa + coluna
         return (
-            self.mapa_jogo.grid_atributos[indice] == "campo"
+            self._terreno_transitavel(indice)
             and not self.mapa_jogo.grid_cartas[indice]
         )
 
@@ -504,7 +622,7 @@ class interface:
 
         indice = linha * self.colunas_mapa + coluna
         return (
-            self.mapa_jogo.grid_atributos[indice] == "campo"
+            self._terreno_transitavel(indice)
             and not self.mapa_jogo.grid_cartas[indice]
         )
 
@@ -518,7 +636,8 @@ class interface:
             tuple[int, int],
             tuple[int, int],
         ] | None = None,
-    ) -> dict[tuple[int, int], int]:
+        custos_reversos: bool = False,
+    ) -> dict[tuple[int, int], float]:
         origem_coordenadas = (origem.linha, origem.coluna)
         if (
             (movimento is not None and movimento <= 0)
@@ -527,6 +646,7 @@ class interface:
             return {}
         terminais = celulas_terminais or set()
         ignoradas = celulas_ignoradas or set()
+        limite_custo = movimento * 2 if movimento is not None else None
 
         def celula_transitavel(
             linha: int,
@@ -538,7 +658,7 @@ class interface:
 
             coordenadas = (linha, coluna)
             indice = linha * self.colunas_mapa + coluna
-            if self.mapa_jogo.grid_atributos[indice] != "campo":
+            if not self._terreno_transitavel(indice):
                 return False
             if coordenadas == origem_coordenadas:
                 return True
@@ -556,12 +676,14 @@ class interface:
                 return True
             return not self.mapa_jogo.grid_cartas[indice]
 
-        distancias = {origem_coordenadas: 0}
+        distancias_ticks = {origem_coordenadas: 0}
         fila_prioridade = [(0, origem.linha, origem.coluna)]
         while fila_prioridade:
-            custo_atual, linha_atual, coluna_atual = heapq.heappop(fila_prioridade)
+            custo_atual, linha_atual, coluna_atual = heapq.heappop(
+                fila_prioridade,
+            )
             coordenadas_atuais = (linha_atual, coluna_atual)
-            if custo_atual != distancias[coordenadas_atuais]:
+            if custo_atual != distancias_ticks[coordenadas_atuais]:
                 continue
             if (
                 coordenadas_atuais in terminais
@@ -596,14 +718,34 @@ class interface:
                     ):
                         continue
 
-                    novo_custo = custo_atual + (2 if diagonal else 1)
+                    if custos_reversos:
+                        indice_terreno = (
+                            linha_atual * self.colunas_mapa + coluna_atual
+                        )
+                    else:
+                        indice_terreno = (
+                            linha_destino * self.colunas_mapa + coluna_destino
+                        )
+                    custo_terreno = self.mapa_jogo.grid_atributos[
+                        indice_terreno
+                    ]
+                    multiplicador_diagonal = 2 if diagonal else 1
+                    custo_ticks = (
+                        3 * multiplicador_diagonal
+                        if custo_terreno == "terreno_lento"
+                        else 2 * multiplicador_diagonal
+                    )
+                    novo_custo = custo_atual + custo_ticks
                     destino = (linha_destino, coluna_destino)
-                    if movimento is not None and novo_custo > movimento:
+                    if limite_custo is not None and novo_custo > limite_custo:
                         continue
-                    if novo_custo >= distancias.get(destino, novo_custo + 1):
+                    if novo_custo >= distancias_ticks.get(
+                        destino,
+                        novo_custo + 1,
+                    ):
                         continue
 
-                    distancias[destino] = novo_custo
+                    distancias_ticks[destino] = novo_custo
                     if predecessores is not None:
                         predecessores[destino] = coordenadas_atuais
                     heapq.heappush(
@@ -611,7 +753,10 @@ class interface:
                         (novo_custo, linha_destino, coluna_destino),
                     )
 
-        return distancias
+        return {
+            coordenadas: custo_ticks / 2
+            for coordenadas, custo_ticks in distancias_ticks.items()
+        }
 
     def _caminho_movimento(
         self,
@@ -804,8 +949,14 @@ class interface:
             return False
         indice = linha * self.colunas_mapa + coluna
         return (
-            self.mapa_jogo.grid_atributos[indice] == "campo"
+            self._terreno_transitavel(indice)
             and not self.mapa_jogo.grid_cartas[indice]
+        )
+
+    def _terreno_transitavel(self, indice: int) -> bool:
+        return self.mapa_jogo.grid_atributos[indice] in (
+            "campo",
+            "terreno_lento",
         )
 
     def _preparar_posicionamento_inicial_oponente(self) -> None:
@@ -1071,6 +1222,7 @@ class interface:
             celula_destino,
             None,
             celulas_terminais={coordenadas_origem},
+            custos_reversos=True,
         )
         return custos.get(coordenadas_origem, math.inf)
 
@@ -1475,13 +1627,14 @@ class interface:
         celulas_ataque = self._celulas_ataque_alvo(alvo)
         if not celulas_ataque:
             return None
-        distancias_ataque: dict[tuple[int, int], int] = {}
+        distancias_ataque: dict[tuple[int, int], float] = {}
         coordenadas_origem_set = {coordenadas_origem}
         for celula in celulas_ataque:
             custos = self._custos_movimento(
                 celula,
                 None,
                 celulas_ignoradas=coordenadas_origem_set,
+                custos_reversos=True,
             )
             for coordenadas, custo in custos.items():
                 if (
@@ -1568,6 +1721,7 @@ class interface:
             celula_alvo,
             None,
             celulas_terminais={coordenadas_origem},
+            custos_reversos=True,
         )
         distancia_atual = distancias_alvo.get(coordenadas_origem)
         if distancia_atual is None or distancia_atual <= 0:
@@ -2247,6 +2401,22 @@ class interface:
 
     def desenhar(self, tela: pygame.Surface) -> None:
         self.atualizar_tamanho(tela.get_size())
+        if isinstance(self.estado_atual, EstadoMenuInicial):
+            self.componente_menu.desenhar_menu_inicial(
+                tela,
+                self.estado_atual.opcoes,
+            )
+            return
+        if (
+            isinstance(self.estado_atual, EstadoConfiguracoes)
+            and not self.estado_atual.modal
+        ):
+            self.componente_menu.desenhar_configuracoes(
+                tela,
+                self.estado_atual.opcoes,
+                self.nivel_volume,
+            )
+            return
         tela.fill((24, 27, 35))
         celulas_validas: set[tuple[int, int]] | None = None
         if isinstance(self.estado_atual, EstadoPosicionamento):
@@ -2338,4 +2508,19 @@ class interface:
                 resultado,
                 (self.tamanho_tela[0] - largura_texto) / 2,
                 (self.tamanho_tela[1] - altura_texto) / 2,
+            )
+        elif isinstance(self.estado_atual, EstadoMenuPausa):
+            self.componente_menu.desenhar_menu_pausa(
+                tela,
+                self.estado_atual.opcoes,
+            )
+        elif (
+            isinstance(self.estado_atual, EstadoConfiguracoes)
+            and self.estado_atual.modal
+        ):
+            self.componente_menu.desenhar_configuracoes(
+                tela,
+                self.estado_atual.opcoes,
+                self.nivel_volume,
+                modal=True,
             )

@@ -6,7 +6,13 @@ from typing import Callable, Literal, Protocol
 import pygame
 
 from src.agendador_acoes import AgendadorAcoes
-from src.elementos_interface import celula_mapa, contador_energias, mao, mapa
+from src.elementos_interface import (
+    celula_mapa,
+    contador_energias,
+    mao,
+    mapa,
+    opcao_menu,
+)
 from src.entidades import entidades
 from src.invocação import invocação
 
@@ -24,6 +30,15 @@ class ControladorInterface(Protocol):
     turno_atual: int
     posicao_feiticeira: celula_mapa | None
     ui_visivel: bool
+    foco_ui: bool
+    opcoes_menu_inicial: list[opcao_menu]
+    opcoes_configuracoes: list[opcao_menu]
+    opcoes_menu_pausa: list[opcao_menu]
+    estado_configuracoes_menu: EstadoInterface
+    estado_configuracoes_pausa: EstadoInterface
+    estado_menu_pausa: EstadoInterface
+    estado_turno_jogador: EstadoInterface
+    nivel_volume: int
 
     def _celula_valida(self, linha: int, coluna: int) -> bool: ...
 
@@ -38,6 +53,12 @@ class ControladorInterface(Protocol):
     def _movimento_da_carta(self, carta: entidades) -> int: ...
 
     def _selecionar(self, destino: entidades) -> None: ...
+
+    def _iniciar_partida(self) -> None: ...
+
+    def solicitar_encerramento(self) -> None: ...
+
+    def _ajustar_volume(self, tecla: int) -> None: ...
 
     def _distribuir_maos_iniciais(self) -> None: ...
 
@@ -100,6 +121,135 @@ class EstadoInterface(Protocol):
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None: ...
 
     def avancar_frame(self, jogo: ControladorInterface) -> None: ...
+
+
+class EstadoMenuInicial:
+    def __init__(self, opcoes: list[opcao_menu]) -> None:
+        self.opcoes = opcoes
+
+    def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        if tecla in (pygame.K_a, pygame.K_d):
+            _mover_foco_opcoes(jogo, self.opcoes, tecla)
+            return
+
+        if tecla not in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            return
+
+        opcao = jogo.selecao_atual
+        if not isinstance(opcao, opcao_menu):
+            return
+        if opcao.identificador == "iniciar":
+            jogo._iniciar_partida()
+        elif opcao.identificador == "configuracoes":
+            jogo.estado_atual = jogo.estado_configuracoes_menu
+            jogo._selecionar(jogo.opcoes_configuracoes[0])
+        elif opcao.identificador == "sair":
+            jogo.solicitar_encerramento()
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return
+
+
+class EstadoConfiguracoes:
+    def __init__(
+        self,
+        opcoes: list[opcao_menu],
+        estado_retorno: EstadoInterface,
+        selecao_retorno: opcao_menu,
+        modal: bool = False,
+    ) -> None:
+        self.opcoes = opcoes
+        self.estado_retorno = estado_retorno
+        self.selecao_retorno = selecao_retorno
+        self.modal = modal
+
+    def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        if tecla in (pygame.K_w, pygame.K_s):
+            _mover_foco_opcoes(jogo, self.opcoes, tecla)
+            return
+
+        if tecla in (pygame.K_a, pygame.K_d):
+            if jogo.selecao_atual is self.opcoes[0]:
+                jogo._ajustar_volume(tecla)
+            return
+
+        if tecla in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            if jogo.selecao_atual is self.opcoes[1]:
+                self._voltar(jogo)
+            return
+
+        if tecla == pygame.K_ESCAPE and self.modal:
+            self._voltar(jogo)
+
+    def _voltar(self, jogo: ControladorInterface) -> None:
+        jogo.estado_atual = self.estado_retorno
+        jogo._selecionar(self.selecao_retorno)
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return
+
+
+class EstadoMenuPausa:
+    def __init__(self, opcoes: list[opcao_menu]) -> None:
+        self.opcoes = opcoes
+        self._selecao_anterior: entidades | None = None
+        self._ui_visivel_anterior = False
+        self._foco_ui_anterior = False
+
+    def abrir(self, jogo: ControladorInterface) -> None:
+        self._selecao_anterior = jogo.selecao_atual
+        self._ui_visivel_anterior = jogo.ui_visivel
+        self._foco_ui_anterior = jogo.foco_ui
+        jogo.estado_atual = self
+        jogo._selecionar(self.opcoes[0])
+
+    def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        if tecla == pygame.K_ESCAPE:
+            self._fechar(jogo)
+            return
+        if tecla in (pygame.K_w, pygame.K_s):
+            _mover_foco_opcoes(jogo, self.opcoes, tecla)
+            return
+        if tecla not in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            return
+
+        opcao = jogo.selecao_atual
+        if not isinstance(opcao, opcao_menu):
+            return
+        if opcao.identificador == "configuracoes":
+            jogo.estado_atual = jogo.estado_configuracoes_pausa
+            jogo._selecionar(jogo.opcoes_configuracoes[0])
+        elif opcao.identificador == "sair":
+            jogo.solicitar_encerramento()
+
+    def _fechar(self, jogo: ControladorInterface) -> None:
+        if self._selecao_anterior is None:
+            return
+        jogo.estado_atual = jogo.estado_turno_jogador
+        jogo.ui_visivel = self._ui_visivel_anterior
+        jogo.foco_ui = self._foco_ui_anterior
+        jogo._selecionar(self._selecao_anterior)
+        self._selecao_anterior = None
+
+    def avancar_frame(self, jogo: ControladorInterface) -> None:
+        return
+
+
+def _mover_foco_opcoes(
+    jogo: ControladorInterface,
+    opcoes: list[opcao_menu],
+    tecla: int,
+) -> None:
+    indice_atual = next(
+        (
+            indice
+            for indice, opcao in enumerate(opcoes)
+            if opcao is jogo.selecao_atual
+        ),
+        0,
+    )
+    direcao = -1 if tecla in (pygame.K_a, pygame.K_w) else 1
+    jogo._selecionar(opcoes[(indice_atual + direcao) % len(opcoes)])
 
 
 def _proxima_celula_elegivel(
@@ -169,6 +319,12 @@ class EstadoPosicionamento:
 
 class EstadoTurnoJogador:
     def processar_tecla(self, jogo: ControladorInterface, tecla: int) -> None:
+        if tecla == pygame.K_ESCAPE:
+            estado_pausa = jogo.estado_menu_pausa
+            if isinstance(estado_pausa, EstadoMenuPausa):
+                estado_pausa.abrir(jogo)
+            return
+
         niveis_zoom = {
             pygame.K_1: 1,
             pygame.K_2: 2,
