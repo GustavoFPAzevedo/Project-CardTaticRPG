@@ -200,17 +200,50 @@ class EstadoResultadoPartida:
 
 class EstadoEstrategiaOponente:
     estrategia: Literal["defensiva", "neutra", "ofensiva"]
-    distribuicao_compras: tuple[int, int, int]
+    distribuicao_orcamento: tuple[int, int, int, int]
+    opcoes_orcamento_alto: tuple[int, ...]
+    distribuicao_orcamento_alto: tuple[int, ...]
+    probabilidade_saque_ate_cinco: float
+    probabilidade_saque_mais_de_cinco: float
     distribuicao_invocacoes: tuple[int, int, int]
     limite_combatentes: int
+    limite_infantaria: int
     probabilidade_alvo_feiticeira: float
     probabilidades_avanco_adicional: tuple[float, ...]
 
-    def sortear_compras(self) -> int:
-        return random.choices(
-            (1, 2, 3),
-            weights=self.distribuicao_compras,
-        )[0]
+    def sortear_orcamento_energia(self, energia_atual: int) -> int:
+        if energia_atual <= 0:
+            return 0
+        if energia_atual <= 5:
+            opcoes = (2, 3, 4, 5)
+            distribuicao = self.distribuicao_orcamento
+        elif energia_atual <= 8:
+            opcoes = (4, 5, 6, 7)
+            distribuicao = self.distribuicao_orcamento
+        else:
+            opcoes = self.opcoes_orcamento_alto
+            distribuicao = self.distribuicao_orcamento_alto
+
+        sorteado = random.choices(opcoes, weights=distribuicao)[0]
+        return min(sorteado, energia_atual)
+
+    def sortear_alocacoes_energia(
+        self,
+        quantidade_energia: int,
+        combatentes_em_campo: int,
+    ) -> tuple[int, int]:
+        if quantidade_energia <= 0:
+            return 0, 0
+        probabilidade_saque = (
+            self.probabilidade_saque_ate_cinco
+            if combatentes_em_campo <= 5
+            else self.probabilidade_saque_mais_de_cinco
+        )
+        saques = sum(
+            random.random() < probabilidade_saque
+            for _ in range(quantidade_energia)
+        )
+        return saques, quantidade_energia - saques
 
     def sortear_quantidade_invocacoes(
         self,
@@ -229,6 +262,12 @@ class EstadoEstrategiaOponente:
         )[0]
         return min(quantidade_na_mao, max(1, sorteada))
 
+    def calcular_limite_infantaria(
+        self,
+        unidades_moveis: int,
+    ) -> int:
+        return min(self.limite_infantaria, unidades_moveis)
+
     def sortear_alvo_feiticeira(self) -> bool:
         return random.random() < self.probabilidade_alvo_feiticeira
 
@@ -244,29 +283,50 @@ class EstadoEstrategiaOponente:
 
 class EstadoEstrategiaNeutra(EstadoEstrategiaOponente):
     estrategia: Literal["neutra"] = "neutra"
-    distribuicao_compras = (50, 35, 15)
+    distribuicao_orcamento = (25, 25, 25, 25)
+    opcoes_orcamento_alto = (5, 6, 7, 8, 9)
+    distribuicao_orcamento_alto = (20, 20, 20, 20, 20)
+    probabilidade_saque_ate_cinco = 0.50
+    probabilidade_saque_mais_de_cinco = 0.40
     distribuicao_invocacoes = (50, 25, 25)
     limite_combatentes = 5
+    limite_infantaria = 6
     probabilidade_alvo_feiticeira = 0.25
     probabilidades_avanco_adicional = (0.50, 0.20)
 
 
 class EstadoEstrategiaDefensiva(EstadoEstrategiaOponente):
     estrategia: Literal["defensiva"] = "defensiva"
-    distribuicao_compras = (60, 30, 10)
+    distribuicao_orcamento = (20, 20, 30, 30)
+    opcoes_orcamento_alto = (4, 5, 6, 7)
+    distribuicao_orcamento_alto = (20, 20, 30, 30)
+    probabilidade_saque_ate_cinco = 0.60
+    probabilidade_saque_mais_de_cinco = 0.50
     distribuicao_invocacoes = (30, 55, 15)
     limite_combatentes = 4
+    limite_infantaria = 4
     probabilidade_alvo_feiticeira = 0.10
     probabilidades_avanco_adicional = (0.10,)
 
 
 class EstadoEstrategiaOfensiva(EstadoEstrategiaOponente):
     estrategia: Literal["ofensiva"] = "ofensiva"
-    distribuicao_compras = (45, 40, 15)
+    distribuicao_orcamento = (20, 20, 30, 30)
+    opcoes_orcamento_alto = (6, 7, 8, 9, 10)
+    distribuicao_orcamento_alto = (20, 20, 20, 20, 20)
+    probabilidade_saque_ate_cinco = 0.50
+    probabilidade_saque_mais_de_cinco = 0.25
     distribuicao_invocacoes = (40, 35, 25)
     limite_combatentes = 6
+    limite_infantaria = 0
     probabilidade_alvo_feiticeira = 0.35
     probabilidades_avanco_adicional = (0.60, 0.30)
+
+    def calcular_limite_infantaria(
+        self,
+        unidades_moveis: int,
+    ) -> int:
+        return max(0, unidades_moveis - 2)
 
 
 class EstadoTurnoOponente:
@@ -274,6 +334,9 @@ class EstadoTurnoOponente:
         self.fase = "preparacao"
         self.intervalo_acao = 60
         self.agendador = agendador or AgendadorAcoes()
+        self.acoes_movimento_alocadas = 0
+        self.unidades_infantaria_priorizadas: set[invocação] = set()
+        self.unidades_que_alcancaram_batalha: set[invocação] = set()
         self._jogo: ControladorInterface | None = None
         self._agendamento: int | None = None
 
@@ -323,8 +386,8 @@ class EstadoTurnoOponente:
 
 
 class EstadoBatalha:
-    intervalo_acao = 60
-    intervalo_contra_ataque = 30
+    intervalo_acao = 120
+    intervalo_contra_ataque = 60
 
     def __init__(
         self,

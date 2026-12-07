@@ -10,6 +10,7 @@ import pygame
 from src.agendador_acoes import AgendadorAcoes
 from src.componentes_interface import (
     ComponenteBrilho,
+    ComponenteCartaHUD,
     ComponenteMaos,
     ComponenteMapa,
     ComponenteRecursos,
@@ -81,6 +82,7 @@ class interface:
         )
         self.componente_texto = ComponenteTexto()
         self.componente_maos = ComponenteMaos(self.componente_texto)
+        self.componente_carta_hud = ComponenteCartaHUD(self.componente_texto)
         self.componente_recursos = ComponenteRecursos(self.componente_texto)
         self.componente_mapa = ComponenteMapa(self.componente_texto)
         self.componente_brilho = ComponenteBrilho()
@@ -99,11 +101,15 @@ class interface:
         self.mao_jogador = mao(0, 0, (0, 0))
         self.energia_oponente = contador_energias(0, 0, (0, 0))
         self.energia_jogador = contador_energias(0, 0, (0, 0))
-        self.energia_oponente.energia_maxima = 10
-        self.energia_jogador.energia_maxima = 10
+        self.energia_oponente.energia_maxima = 12
+        self.energia_jogador.energia_maxima = 12
         self.energia_jogador.energia_atual = 10
         self.invocacoes_jogador: set[invocação] = set()
         self.invocacoes_oponente: set[invocação] = set()
+        self.infantaria_oponente: set[invocação] = set()
+        self.defesa_oponente: set[invocação] = set()
+        self._vagas_infantaria_oponente = 0
+        self._reservas_reposicao_oponente: list[invocação] = []
         self.batalha_atacante: invocação | None = None
         self.batalha_receptor: invocação | None = None
         self.torre_jogador: torre | None = None
@@ -115,9 +121,11 @@ class interface:
         self.pontuacao_oponente = 0
         self.estrategia_oponente: EstadoEstrategiaOponente | None = None
         self.alvos_observados_oponente: dict[invocação, invocação] = {}
-        self._fase_acoes_oponente = "compra_obrigatoria"
-        self._compra_obrigatoria_pendente = False
-        self._compras_estrategicas_restantes: int | None = None
+        self._fase_acoes_oponente = "saques"
+        self._orcamento_energia_oponente = 0
+        self._saques_oponente_restantes = 0
+        self._movimentos_oponente_restantes = 0
+        self._retomar_saques_apos_invocacao = False
         self._invocacoes_oponente_restantes: int | None = None
         self._avancos_oponente_concluidos = 0
         self._acao_oponente_pendente: (
@@ -347,19 +355,7 @@ class interface:
         if quantidade == 0:
             return
 
-        largura_carta = round(
-            self.largura_tela_referencia
-            * 0.815
-            * self.proporcao_largura_carta
-            / 8
-            * self.fator_aumento_carta
-        )
-        altura_carta = round(
-            self.altura_tela_referencia
-            * 0.20
-            * self.proporcao_altura_carta
-            * self.fator_aumento_carta
-        )
+        largura_carta, altura_carta = self._tamanho_carta_padrao_jogador()
         largura_mao = self.mao_jogador.tamanho[0]
 
         if quantidade * largura_carta <= largura_mao:
@@ -379,6 +375,22 @@ class interface:
             carta.x = round(inicio_x + indice * passo)
             carta.y = y
             carta.tamanho = (largura_carta, altura_carta)
+
+    def _tamanho_carta_padrao_jogador(self) -> tuple[int, int]:
+        largura = round(
+            self.largura_tela_referencia
+            * self.tamanho_proporcional_mao_jogador[0]
+            * self.proporcao_largura_carta
+            / 8
+            * self.fator_aumento_carta
+        )
+        altura = round(
+            self.altura_tela_referencia
+            * self.tamanho_proporcional_mao_jogador[1]
+            * self.proporcao_altura_carta
+            * self.fator_aumento_carta
+        )
+        return largura, altura
 
     def _posicionar_celulas_mapa(self) -> None:
         for celula in self.celulas_mapa:
@@ -864,6 +876,220 @@ class interface:
         else:
             self.estrategia_oponente = EstadoEstrategiaOfensiva()
 
+    def _chave_distancia_tatica_oponente(
+        self,
+        combatente: invocação,
+    ) -> tuple[float, int, int]:
+        coordenadas = self._coordenadas_da_invocacao(combatente)
+        coordenadas_feiticeira = (
+            self._coordenadas_da_invocacao(self.torre_jogador)
+            if self.torre_jogador is not None
+            else None
+        )
+        if coordenadas is None:
+            return math.inf, self.linhas_mapa, self.colunas_mapa
+        if coordenadas_feiticeira is None:
+            return math.inf, coordenadas[0], coordenadas[1]
+
+        origem = self.celulas_mapa[
+            coordenadas[0] * self.colunas_mapa + coordenadas[1]
+        ]
+        custos = self._custos_movimento(
+            origem,
+            None,
+            {coordenadas_feiticeira},
+        )
+        return (
+            custos.get(coordenadas_feiticeira, math.inf),
+            coordenadas[0],
+            coordenadas[1],
+        )
+
+    def _atualizar_grupos_oponente(self) -> None:
+        estrategia = self.estrategia_oponente
+        if estrategia is None:
+            return
+
+        unidades_oponente = {
+            combatente
+            for combatente in self.invocacoes_oponente
+            if combatente is not self.torre_oponente
+            and self._coordenadas_da_invocacao(combatente) is not None
+        }
+        unidades_moveis = {
+            combatente
+            for combatente in unidades_oponente
+            if self._movimento_da_carta(combatente) > 0
+        }
+        self._vagas_infantaria_oponente += len(
+            self.infantaria_oponente - unidades_moveis,
+        )
+        self.infantaria_oponente.intersection_update(unidades_moveis)
+        self.defesa_oponente.intersection_update(unidades_oponente)
+        self.defesa_oponente.update(
+            unidades_oponente
+            - self.infantaria_oponente
+            - self.defesa_oponente
+        )
+
+        limite_infantaria = estrategia.calcular_limite_infantaria(
+            len(unidades_moveis),
+        )
+        if len(self.infantaria_oponente) > limite_infantaria:
+            reclassificar = sorted(
+                self.infantaria_oponente,
+                key=self._chave_distancia_tatica_oponente,
+                reverse=True,
+            )[: len(self.infantaria_oponente) - limite_infantaria]
+            self.infantaria_oponente.difference_update(reclassificar)
+            self.defesa_oponente.update(reclassificar)
+        elif (
+            len(self.infantaria_oponente) < limite_infantaria
+            and self._vagas_infantaria_oponente == 0
+        ):
+            promover = sorted(
+                self.defesa_oponente,
+                key=self._chave_distancia_tatica_oponente,
+            )[: limite_infantaria - len(self.infantaria_oponente)]
+            self.defesa_oponente.difference_update(promover)
+            self.infantaria_oponente.update(promover)
+
+        self._vagas_infantaria_oponente = min(
+            self._vagas_infantaria_oponente,
+            max(0, limite_infantaria - len(self.infantaria_oponente)),
+        )
+
+        if (
+            estrategia.estrategia == "defensiva"
+            and not self.mao_oponente.cartas
+            and self.baralho_oponente.quantidade_cartas == 0
+        ):
+            limite_defesa = min(3, len(unidades_oponente))
+            if len(self.defesa_oponente) < limite_defesa:
+                reclassificar = sorted(
+                    self.infantaria_oponente,
+                    key=self._chave_distancia_tatica_oponente,
+                    reverse=True,
+                )[: limite_defesa - len(self.defesa_oponente)]
+                self.infantaria_oponente.difference_update(reclassificar)
+                self.defesa_oponente.update(reclassificar)
+
+        self._reservas_reposicao_oponente = [
+            reserva
+            for reserva in self._reservas_reposicao_oponente
+            if reserva in self.defesa_oponente
+            and self._movimento_da_carta(reserva) > 0
+        ]
+        minimo_defesa = (
+            3
+            if estrategia.estrategia == "defensiva"
+            and not self.mao_oponente.cartas
+            and self.baralho_oponente.quantidade_cartas == 0
+            else 0
+        )
+        limite_reservas = max(
+            0,
+            len(self.defesa_oponente) - minimo_defesa,
+        )
+        self._reservas_reposicao_oponente = (
+            self._reservas_reposicao_oponente[:limite_reservas]
+        )
+        frente = self._frente_infantaria_oponente()
+        if frente is not None and self._vagas_infantaria_oponente:
+            reservas_alcancadas = [
+                reserva
+                for reserva in self._reservas_reposicao_oponente
+                if self._distancia_rota_legal(reserva, frente)
+                <= 5
+            ]
+            for reserva in reservas_alcancadas[
+                : self._vagas_infantaria_oponente
+            ]:
+                if len(self.defesa_oponente) <= minimo_defesa:
+                    break
+                self._reservas_reposicao_oponente.remove(reserva)
+                self.defesa_oponente.remove(reserva)
+                self.infantaria_oponente.add(reserva)
+                self._vagas_infantaria_oponente -= 1
+
+        reservas_necessarias = max(
+            0,
+            self._vagas_infantaria_oponente
+            - len(self._reservas_reposicao_oponente),
+        )
+        reservas_necessarias = min(
+            reservas_necessarias,
+            max(
+                0,
+                len(self.defesa_oponente)
+                - minimo_defesa
+                - len(self._reservas_reposicao_oponente),
+            ),
+        )
+        candidatas_reserva = sorted(
+            (
+                reserva
+                for reserva in self.defesa_oponente
+                if reserva not in self._reservas_reposicao_oponente
+                and self._movimento_da_carta(reserva) > 0
+            ),
+            key=lambda reserva: self._chave_distancia_formacao_oponente(
+                reserva,
+                frente,
+            ),
+        )
+        for reserva in candidatas_reserva:
+            if reservas_necessarias <= 0:
+                break
+            if len(self.defesa_oponente) <= minimo_defesa:
+                break
+            self._reservas_reposicao_oponente.append(reserva)
+            reservas_necessarias -= 1
+
+    def _frente_infantaria_oponente(self) -> invocação | None:
+        if not self.infantaria_oponente:
+            return None
+        return min(
+            self.infantaria_oponente,
+            key=self._chave_distancia_tatica_oponente,
+        )
+
+    def _distancia_rota_legal(
+        self,
+        origem: invocação,
+        destino: invocação,
+    ) -> float:
+        coordenadas_origem = self._coordenadas_da_invocacao(origem)
+        coordenadas_destino = self._coordenadas_da_invocacao(destino)
+        if coordenadas_origem is None or coordenadas_destino is None:
+            return math.inf
+        celula_destino = self.celulas_mapa[
+            coordenadas_destino[0] * self.colunas_mapa
+            + coordenadas_destino[1]
+        ]
+        custos = self._custos_movimento(
+            celula_destino,
+            None,
+            celulas_terminais={coordenadas_origem},
+        )
+        return custos.get(coordenadas_origem, math.inf)
+
+    def _chave_distancia_formacao_oponente(
+        self,
+        combatente: invocação,
+        frente: invocação | None,
+    ) -> tuple[float, int, int]:
+        coordenadas = self._coordenadas_da_invocacao(combatente)
+        if coordenadas is None:
+            return math.inf, self.linhas_mapa, self.colunas_mapa
+        if frente is not None:
+            return (
+                self._distancia_rota_legal(combatente, frente),
+                coordenadas[0],
+                coordenadas[1],
+            )
+        return self._chave_distancia_tatica_oponente(combatente)
+
     def _preparar_etapa_oponente(self) -> bool:
         self._acao_oponente_pendente = self._proxima_acao_oponente()
         if self._acao_oponente_pendente is None:
@@ -889,35 +1115,49 @@ class interface:
         self.turno_atual += 1
         self.energia_oponente.energia_atual = min(
             self.energia_oponente.energia_maxima,
-            self.energia_oponente.energia_atual + 5,
+            self.energia_oponente.energia_atual + 6,
         )
         self._selecionar_estrategia_oponente()
+        self._atualizar_grupos_oponente()
         self.alvos_observados_oponente.clear()
         self.mao_oponente_visivel = False
-        self._fase_acoes_oponente = "compra_obrigatoria"
-        self._compra_obrigatoria_pendente = not any(
-            isinstance(carta, invocação)
-            for carta in self.mao_oponente.cartas
+        estrategia = self.estrategia_oponente
+        self._orcamento_energia_oponente = (
+            estrategia.sortear_orcamento_energia(
+                self.energia_oponente.energia_atual,
+            )
+            if estrategia is not None
+            else 0
         )
-        compra_obrigatoria_possivel = (
-            self._compra_obrigatoria_pendente
-            and len(self.mao_oponente.cartas) < self.limite_cartas_mao
-            and self.energia_oponente.energia_atual > 0
-            and self.baralho_oponente.quantidade_cartas > 0
+        (
+            self._saques_oponente_restantes,
+            self._movimentos_oponente_restantes,
+        ) = (
+            estrategia.sortear_alocacoes_energia(
+                self._orcamento_energia_oponente,
+                len(self.invocacoes_oponente),
+            )
+            if estrategia is not None
+            else (0, 0)
         )
-        self._compra_obrigatoria_pendente = compra_obrigatoria_possivel
-        self._compras_estrategicas_restantes = None
+        self._fase_acoes_oponente = "saques"
+        self._retomar_saques_apos_invocacao = False
         self._invocacoes_oponente_restantes = None
         self._avancos_oponente_concluidos = 0
         self._acao_oponente_pendente = None
         self.ui_visivel = False
         self.foco_ui = False
         self.estado_turno_oponente = EstadoTurnoOponente(self.agendador)
+        self.estado_turno_oponente.acoes_movimento_alocadas = (
+            self._movimentos_oponente_restantes
+        )
         self.estado_atual = self.estado_turno_oponente
         if self._preparar_etapa_oponente():
             self.estado_turno_oponente.iniciar(self)
         else:
             self._encerrar_turno_oponente()
+        if self.torre_oponente is not None:
+            self._focar_invocacao(self.torre_oponente)
 
     def _proxima_acao_oponente(
         self,
@@ -927,29 +1167,27 @@ class interface:
             return None
 
         while True:
-            if self._fase_acoes_oponente == "compra_obrigatoria":
-                self._fase_acoes_oponente = "compras"
-                if self._compra_obrigatoria_pendente:
-                    self._compra_obrigatoria_pendente = False
-                    return self._acao_comprar_carta_oponente()
-
-            if self._fase_acoes_oponente == "compras":
-                if self._compras_estrategicas_restantes is None:
-                    self._compras_estrategicas_restantes = min(
-                        estrategia.sortear_compras(),
-                        self.energia_oponente.energia_atual // 2,
-                        self.baralho_oponente.quantidade_cartas,
-                        self.limite_cartas_mao
-                        - len(self.mao_oponente.cartas),
+            if self._fase_acoes_oponente == "saques":
+                if self._saques_oponente_restantes > 0:
+                    pode_comprar = (
+                        self.energia_oponente.energia_atual > 0
+                        and self.baralho_oponente.quantidade_cartas > 0
                     )
-                if (
-                    self._compras_estrategicas_restantes > 0
-                    and len(self.mao_oponente.cartas) < self.limite_cartas_mao
-                    and self.energia_oponente.energia_atual > 0
-                    and self.baralho_oponente.quantidade_cartas > 0
-                ):
-                    self._compras_estrategicas_restantes -= 1
-                    return self._acao_comprar_carta_oponente()
+                    if (
+                        pode_comprar
+                        and len(self.mao_oponente.cartas)
+                        < self.limite_cartas_mao
+                    ):
+                        self._saques_oponente_restantes -= 1
+                        return self._acao_comprar_carta_oponente()
+                    if (
+                        pode_comprar
+                        and len(self.mao_oponente.cartas)
+                        >= self.limite_cartas_mao
+                    ):
+                        self._retomar_saques_apos_invocacao = True
+                    else:
+                        self._saques_oponente_restantes = 0
                 self._fase_acoes_oponente = "invocacoes"
 
             if self._fase_acoes_oponente == "invocacoes":
@@ -960,71 +1198,92 @@ class interface:
                             len(self.invocacoes_oponente),
                         )
                     )
-                if self._invocacoes_oponente_restantes <= 0:
-                    self._fase_acoes_oponente = "avancos"
-                    continue
-
-                self._invocacoes_oponente_restantes -= 1
-                celulas_validas = self._celulas_invocacao_oponente()
-                cartas = [
-                    carta
-                    for carta in self.mao_oponente.cartas
-                    if isinstance(carta, invocação)
-                ]
-                if celulas_validas and cartas:
-                    carta = random.choice(cartas)
-                    celula = celulas_validas[0]
-                    return carta, lambda: self._executar_invocacao_oponente(
-                        carta,
-                        celula,
-                    )
-
-                if self.energia_oponente.energia_atual > 0:
-                    combatentes = self._invocacoes_na_area_oponente()
-                    if combatentes:
-                        combatente = random.choice(combatentes)
-                        alvo = self._obter_alvo_observado_oponente(combatente)
-                        plano = (
-                            self._calcular_avanco_oponente(combatente, alvo)
-                            if alvo is not None
-                            else None
+                if self._invocacoes_oponente_restantes > 0:
+                    celulas_validas = self._celulas_invocacao_oponente()
+                    cartas = [
+                        carta
+                        for carta in self.mao_oponente.cartas
+                        if isinstance(carta, invocação)
+                    ]
+                    if celulas_validas and cartas:
+                        self._invocacoes_oponente_restantes -= 1
+                        carta = random.choice(cartas)
+                        celula = celulas_validas[0]
+                        return carta, lambda: self._executar_invocacao_oponente(
+                            carta,
+                            celula,
                         )
-                        if plano is not None:
-                            return combatente, lambda: self._executar_avanco_oponente(
+
+                    if (
+                        self._movimentos_oponente_restantes > 0
+                        and self.energia_oponente.energia_atual > 0
+                    ):
+                        combatentes = [
+                            combatente
+                            for combatente in self._invocacoes_na_area_oponente()
+                            if combatente
+                            not in self.estado_turno_oponente.unidades_que_alcancaram_batalha
+                        ]
+                        if combatentes:
+                            combatente = random.choice(combatentes)
+                            alvo = self._obter_alvo_observado_oponente(
                                 combatente,
-                                alvo,
                             )
-                self._invocacoes_oponente_restantes = 0
-                continue
+                            plano = (
+                                self._calcular_avanco_oponente(
+                                    combatente,
+                                    alvo,
+                                )
+                                if alvo is not None
+                                else None
+                            )
+                            if plano is not None:
+                                self._invocacoes_oponente_restantes -= 1
+                                self._movimentos_oponente_restantes -= 1
+                                return combatente, lambda: self._executar_avanco_oponente(
+                                    combatente,
+                                    alvo,
+                                )
+                    self._invocacoes_oponente_restantes = 0
+
+                if self._retomar_saques_apos_invocacao:
+                    self._retomar_saques_apos_invocacao = False
+                    if (
+                        self._saques_oponente_restantes > 0
+                        and len(self.mao_oponente.cartas)
+                        < self.limite_cartas_mao
+                        and self.energia_oponente.energia_atual > 0
+                        and self.baralho_oponente.quantidade_cartas > 0
+                    ):
+                        self._fase_acoes_oponente = "saques"
+                        continue
+                    self._saques_oponente_restantes = 0
+                self._fase_acoes_oponente = "avancos"
 
             if self._fase_acoes_oponente == "avancos":
-                if self._avancos_oponente_concluidos == 0:
-                    if self.energia_oponente.energia_atual <= 3:
-                        self._fase_acoes_oponente = "concluido"
-                        continue
-                elif (
-                    self.energia_oponente.energia_atual <= 0
-                    or not estrategia.sortear_avanco_adicional(
-                        self._avancos_oponente_concluidos
-                    )
+                if (
+                    self._movimentos_oponente_restantes <= 0
+                    or self.energia_oponente.energia_atual <= 0
                 ):
+                    self._movimentos_oponente_restantes = 0
                     self._fase_acoes_oponente = "concluido"
                     continue
 
-                planos = self._planos_avanco_oponente()
-                if not planos:
+                plano = self._proximo_plano_movimento_oponente()
+                if plano is None:
+                    self._movimentos_oponente_restantes = 0
                     self._fase_acoes_oponente = "concluido"
                     continue
+                combatente, _, destino = plano
+                self._movimentos_oponente_restantes -= 1
                 self._avancos_oponente_concluidos += 1
-                menor_quantidade = min(plano[2] for plano in planos)
-                melhores = [
-                    plano for plano in planos if plano[2] == menor_quantidade
-                ]
-                combatente, alvo, _ = random.choice(melhores)
-                return combatente, lambda: self._executar_avanco_oponente(
+                return combatente, lambda: self._executar_movimento_oponente(
                     combatente,
-                    alvo,
+                    destino,
                 )
+
+            if self._fase_acoes_oponente == "concluido":
+                return None
 
             return None
 
@@ -1084,6 +1343,7 @@ class interface:
         self.mapa_jogo.grid_cartas[indice] = carta
         self.invocacoes_oponente.add(carta)
         self._remover_carta_da_mao(carta, self.mao_oponente)
+        self._atualizar_grupos_oponente()
         self._selecionar(celula)
         self._solicitar_foco_acao(celula)
 
@@ -1283,6 +1543,265 @@ class interface:
                 planos.append((combatente, alvo, plano[1]))
         return planos
 
+    def _calcular_movimento_para_unidade(
+        self,
+        combatente: invocação,
+        alvo: invocação,
+    ) -> tuple[celula_mapa, int] | None:
+        coordenadas_origem = self._coordenadas_da_invocacao(combatente)
+        coordenadas_alvo = self._coordenadas_da_invocacao(alvo)
+        movimento = self._movimento_da_carta(combatente)
+        if (
+            coordenadas_origem is None
+            or coordenadas_alvo is None
+            or movimento <= 0
+        ):
+            return None
+
+        origem = self.celulas_mapa[
+            coordenadas_origem[0] * self.colunas_mapa + coordenadas_origem[1]
+        ]
+        celula_alvo = self.celulas_mapa[
+            coordenadas_alvo[0] * self.colunas_mapa + coordenadas_alvo[1]
+        ]
+        distancias_alvo = self._custos_movimento(
+            celula_alvo,
+            None,
+            celulas_terminais={coordenadas_origem},
+        )
+        distancia_atual = distancias_alvo.get(coordenadas_origem)
+        if distancia_atual is None or distancia_atual <= 0:
+            return None
+
+        progresso = [
+            (distancias_alvo[coordenadas], coordenadas)
+            for coordenadas in self._custos_movimento(origem, movimento)
+            if coordenadas != coordenadas_origem
+            and coordenadas in distancias_alvo
+            and self._celula_livre(*coordenadas)
+            and distancias_alvo[coordenadas] < distancia_atual
+        ]
+        if not progresso:
+            return None
+
+        menor_distancia = min(distancia for distancia, _ in progresso)
+        destinos = [
+            coordenadas
+            for distancia, coordenadas in progresso
+            if distancia == menor_distancia
+        ]
+        destino = random.choice(destinos)
+        return (
+            self.celulas_mapa[destino[0] * self.colunas_mapa + destino[1]],
+            distancia_atual,
+        )
+
+    def _proximo_plano_movimento_oponente(
+        self,
+    ) -> tuple[invocação, invocação | None, celula_mapa] | None:
+        self._atualizar_grupos_oponente()
+        estado_turno = self.estado_turno_oponente
+        infantaria_ativa = (
+            self.infantaria_oponente
+            - estado_turno.unidades_que_alcancaram_batalha
+        )
+
+        if (
+            self.torre_jogador is not None
+            and estado_turno.acoes_movimento_alocadas >= 2
+            and len(self.infantaria_oponente) >= 2
+            and len(estado_turno.unidades_infantaria_priorizadas) < 2
+        ):
+            candidatas_prioritarias = sorted(
+                infantaria_ativa - estado_turno.unidades_infantaria_priorizadas,
+                key=self._chave_distancia_tatica_oponente,
+            )
+            for combatente in candidatas_prioritarias:
+                plano = self._calcular_avanco_oponente(
+                    combatente,
+                    self.torre_jogador,
+                )
+                if plano is None:
+                    continue
+                estado_turno.unidades_infantaria_priorizadas.add(combatente)
+                return combatente, self.torre_jogador, plano[0]
+
+        alvos = self._alvos_jogador_em_campo()
+        planos_alcancaveis = []
+        for combatente in infantaria_ativa:
+            for alvo in alvos:
+                plano = self._calcular_avanco_oponente(combatente, alvo)
+                if plano is not None and plano[1] == 1:
+                    planos_alcancaveis.append((combatente, alvo, plano[0]))
+        if planos_alcancaveis:
+            combatente, alvo, destino = random.choice(planos_alcancaveis)
+            return combatente, alvo, destino
+
+        frente = (
+            min(infantaria_ativa, key=self._chave_distancia_tatica_oponente)
+            if infantaria_ativa
+            else None
+        )
+        reservas_ativas = [
+            reserva
+            for reserva in self._reservas_reposicao_oponente
+            if reserva not in estado_turno.unidades_que_alcancaram_batalha
+        ]
+        if reservas_ativas:
+            for reserva in reservas_ativas:
+                plano_reposicao = (
+                    self._calcular_movimento_para_unidade(reserva, frente)
+                    if frente is not None
+                    else None
+                )
+                if plano_reposicao is not None:
+                    return reserva, None, plano_reposicao[0]
+                if frente is None and self.torre_jogador is not None:
+                    plano_reposicao = self._calcular_avanco_oponente(
+                        reserva,
+                        self.torre_jogador,
+                    )
+                    if plano_reposicao is not None:
+                        return reserva, self.torre_jogador, plano_reposicao[0]
+            return None
+
+        if frente is not None:
+            unidades_fora_formacao = []
+            for combatente in infantaria_ativa - {frente}:
+                distancia = self._distancia_rota_legal(combatente, frente)
+                if distancia <= 5:
+                    continue
+                plano_formacao = self._calcular_movimento_para_unidade(
+                    combatente,
+                    frente,
+                )
+                if plano_formacao is not None:
+                    unidades_fora_formacao.append(
+                        (distancia, combatente, plano_formacao[0])
+                    )
+            if unidades_fora_formacao:
+                maior_distancia = max(
+                    plano[0] for plano in unidades_fora_formacao
+                )
+                mais_distantes = [
+                    plano
+                    for plano in unidades_fora_formacao
+                    if plano[0] == maior_distancia
+                ]
+                _, combatente, destino = random.choice(mais_distantes)
+                return combatente, None, destino
+
+            if self.torre_jogador is not None:
+                planos_frente = [
+                    (plano[1], combatente, plano[0])
+                    for combatente in infantaria_ativa
+                    if (
+                        plano := self._calcular_avanco_oponente(
+                            combatente,
+                            self.torre_jogador,
+                        )
+                    )
+                    is not None
+                ]
+                if planos_frente:
+                    menor_custo = min(plano[0] for plano in planos_frente)
+                    combatentes_mais_proximos = [
+                        plano
+                        for plano in planos_frente
+                        if plano[0] == menor_custo
+                    ]
+                    _, combatente, destino = random.choice(
+                        combatentes_mais_proximos
+                    )
+                    return combatente, self.torre_jogador, destino
+
+        feiticeiro = self.torre_oponente
+        if feiticeiro is None:
+            return None
+        coordenadas_alvos = {
+            coordenadas
+            for alvo in alvos
+            if (coordenadas := self._coordenadas_da_invocacao(alvo))
+            is not None
+        }
+        custos_regiao = self._custos_movimento(
+            self.posicao_feiticeira_oponente,
+            5,
+            coordenadas_alvos,
+        ) if self.posicao_feiticeira_oponente is not None else {}
+        alvos_na_regiao = [
+            alvo
+            for alvo in alvos
+            if (coordenadas := self._coordenadas_da_invocacao(alvo))
+            is not None
+            and coordenadas in custos_regiao
+        ]
+        planos_defesa = [
+            (plano[1], combatente, alvo, plano[0])
+            for combatente in (
+                self.defesa_oponente
+                - estado_turno.unidades_que_alcancaram_batalha
+            )
+            if combatente not in self._reservas_reposicao_oponente
+            for alvo in alvos_na_regiao
+            if (
+                plano := self._calcular_avanco_oponente(combatente, alvo)
+            )
+            is not None
+        ]
+        if not planos_defesa:
+            return None
+        menor_custo = min(plano[0] for plano in planos_defesa)
+        melhores_planos = [
+            plano for plano in planos_defesa if plano[0] == menor_custo
+        ]
+        _, combatente, alvo, destino = random.choice(melhores_planos)
+        return combatente, alvo, destino
+
+    def _executar_movimento_oponente(
+        self,
+        combatente: invocação,
+        destino: celula_mapa,
+    ) -> bool:
+        if (
+            self.energia_oponente.energia_atual <= 0
+            or combatente not in self.invocacoes_oponente
+            or combatente
+            in self.estado_turno_oponente.unidades_que_alcancaram_batalha
+        ):
+            return False
+        coordenadas_origem = self._coordenadas_da_invocacao(combatente)
+        if (
+            coordenadas_origem is None
+            or not self._celula_livre(destino.linha, destino.coluna)
+        ):
+            return False
+        origem = self.celulas_mapa[
+            coordenadas_origem[0] * self.colunas_mapa + coordenadas_origem[1]
+        ]
+        movimento = self._movimento_da_carta(combatente)
+        caminho = self._caminho_movimento(origem, destino, movimento)
+        if not caminho:
+            return False
+
+        indice_origem = (
+            coordenadas_origem[0] * self.colunas_mapa + coordenadas_origem[1]
+        )
+        indice_destino = destino.linha * self.colunas_mapa + destino.coluna
+        self.observador_audio.notificar_selecao()
+        self.observador_audio.notificar_movimento(len(caminho))
+        self.mapa_jogo.grid_cartas[indice_origem] = ""
+        self.mapa_jogo.grid_cartas[indice_destino] = combatente
+        self.energia_oponente.energia_atual -= 1
+        self._selecionar(destino)
+        self._solicitar_foco_acao(destino)
+        self._atualizar_grupos_oponente()
+        if self._alvos_laterais(combatente, self.invocacoes_jogador):
+            self.estado_turno_oponente.unidades_que_alcancaram_batalha.add(
+                combatente
+            )
+        return True
+
     def _executar_avanco_oponente(
         self,
         combatente: invocação,
@@ -1298,26 +1817,7 @@ class interface:
         plano = self._calcular_avanco_oponente(combatente, alvo)
         if coordenadas_origem is None or plano is None:
             return
-        destino = plano[0]
-        indice_origem = (
-            coordenadas_origem[0] * self.colunas_mapa + coordenadas_origem[1]
-        )
-        indice_destino = destino.linha * self.colunas_mapa + destino.coluna
-        if not self._celula_livre(destino.linha, destino.coluna):
-            return
-        self.observador_audio.notificar_selecao()
-        origem = self.celulas_mapa[indice_origem]
-        caminho = self._caminho_movimento(
-            origem,
-            destino,
-            self._movimento_da_carta(combatente),
-        )
-        self.observador_audio.notificar_movimento(len(caminho))
-        self.mapa_jogo.grid_cartas[indice_origem] = ""
-        self.mapa_jogo.grid_cartas[indice_destino] = combatente
-        self.energia_oponente.energia_atual -= 1
-        self._selecionar(destino)
-        self._solicitar_foco_acao(destino)
+        self._executar_movimento_oponente(combatente, plano[0])
 
     def _coordenadas_da_invocacao(
         self,
@@ -1496,7 +1996,7 @@ class interface:
         else:
             self.energia_jogador.energia_atual = min(
                 self.energia_jogador.energia_maxima,
-                self.energia_jogador.energia_atual + 5,
+                self.energia_jogador.energia_atual + 6,
             )
             self.turno_atual += 1
             self.estado_atual = self.estado_turno_jogador
@@ -1676,6 +2176,75 @@ class interface:
         self.energia_jogador.energia_atual -= 1
         self._posicionar_cartas_jogador()
 
+    def _desenhar_hud_carta(self, tela: pygame.Surface) -> None:
+        largura_padrao, altura_padrao = self._tamanho_carta_padrao_jogador()
+        largura = largura_padrao * 3
+        altura = altura_padrao * 3
+        margem = max(8, round(self.tamanho_tela[1] * 0.02))
+        y = max(0, self.tamanho_tela[1] - altura - margem)
+
+        if isinstance(self.estado_atual, EstadoPosicionamentoInvocacao):
+            estado = self.estado_atual
+            if (
+                estado.operacao == "movimento"
+                and isinstance(estado.carta, invocação)
+            ):
+                retangulo = pygame.Rect(
+                    max(0, round(self.tamanho_tela[0] * 0.02)),
+                    max(margem * 2, round(self.tamanho_tela[1] * 0.16)),
+                    largura,
+                    altura,
+                )
+                self.componente_carta_hud.desenhar(
+                    tela,
+                    estado.carta,
+                    retangulo,
+                    "jogador",
+                )
+            return
+
+        estado = self.estado_atual
+        if not isinstance(estado, EstadoBatalha) or estado.fase not in (
+            "ataque",
+            "contra_ataque",
+        ):
+            return
+
+        atacante = self.batalha_atacante
+        receptor = self.batalha_receptor
+        if atacante is None or receptor is None:
+            return
+        if (
+            atacante in self.invocacoes_jogador
+            and receptor in self.invocacoes_oponente
+        ):
+            carta_jogador, carta_oponente = atacante, receptor
+        elif (
+            atacante in self.invocacoes_oponente
+            and receptor in self.invocacoes_jogador
+        ):
+            carta_jogador, carta_oponente = receptor, atacante
+        else:
+            return
+
+        espacamento = max(8, round(largura * 0.08))
+        x_inicial = max(
+            0,
+            (self.tamanho_tela[0] - largura * 2 - espacamento) // 2,
+        )
+        self.componente_carta_hud.desenhar(
+            tela,
+            carta_jogador,
+            pygame.Rect(x_inicial, y, largura, altura),
+            "jogador",
+        )
+        self.componente_carta_hud.desenhar(
+            tela,
+            carta_oponente,
+            pygame.Rect(x_inicial + largura + espacamento, y, largura, altura),
+            "oponente",
+        )
+
     def desenhar(self, tela: pygame.Surface) -> None:
         self.atualizar_tamanho(tela.get_size())
         tela.fill((24, 27, 35))
@@ -1755,6 +2324,7 @@ class interface:
             self.selecao_atual,
             self.tamanho_tela,
         )
+        self._desenhar_hud_carta(tela)
         if isinstance(self.estado_atual, EstadoResultadoPartida):
             sobreposicao = pygame.Surface(self.tamanho_tela, pygame.SRCALPHA)
             sobreposicao.fill((12, 14, 20, 190))

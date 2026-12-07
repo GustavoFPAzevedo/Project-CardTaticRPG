@@ -13,7 +13,7 @@ class ObservadorFocoMapa:
         self.centralizar = False
 
     def notificar_selecao(self, celula: celula_mapa) -> None:
-        self._notificar(celula, centralizar=False)
+        self._notificar(celula, centralizar=True)
 
     def notificar_acao(self, celula: celula_mapa) -> None:
         self._notificar(celula, centralizar=True)

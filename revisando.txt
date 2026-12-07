@@ -1,6 +1,10 @@
-Consigo mover cartas do Oponente
-A mão do oponente deve ser visível quando ele sacar
-marcar invocações do oponente no campo com outra cor
-o oponente não muda de comportamento quando ele tem muitas invocações para avançar mais elas.
+Adicionar menu inicial, menu mid game e opção de sair do jogo
+Aumentar o limite de energias e o ganho por turno
+Obstáculos e terrenos
 
-    
+Mover câmera pro feiticeiro oponente no começo do turno dele e pra do jogador
+no começo do seu
+Se uma invocação do oponente já está em condições de batalhar, ela não 
+deve poder ser movida sem ter combatido a invocação do oponente ao menos 1 vez
+Infantaria deveria estar avançando na direção da feiticeira do jogador
+

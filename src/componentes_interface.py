@@ -37,10 +37,16 @@ class ComponenteTexto:
         x: float,
         y: float,
         pequeno: bool = False,
+        alinhamento: Literal["esquerda", "centro", "direita"] = "esquerda",
     ) -> None:
         fonte = self.fonte_pequena if pequeno else self.fonte
         superficie_texto = fonte.render(texto, True, (235, 237, 242))
-        tela.blit(superficie_texto, (round(x), round(y)))
+        posicao_x = x
+        if alinhamento == "centro":
+            posicao_x -= superficie_texto.get_width() / 2
+        elif alinhamento == "direita":
+            posicao_x -= superficie_texto.get_width()
+        tela.blit(superficie_texto, (round(posicao_x), round(y)))
 
 
 class ComponenteMaos:
@@ -127,6 +133,78 @@ class ComponenteMaos:
                     max(2, round(largura_tela * 0.003)),
                     border_radius=raio,
                 )
+
+
+class ComponenteCartaHUD:
+    cores_equipe: dict[Literal["jogador", "oponente"], tuple[int, int, int]] = {
+        "jogador": (0, 255, 0),
+        "oponente": (255, 0, 0),
+    }
+
+    def __init__(self, texto: ComponenteTexto) -> None:
+        self.texto = texto
+
+    def desenhar(
+        self,
+        tela: pygame.Surface,
+        carta: invocação,
+        retangulo: pygame.Rect,
+        equipe: Literal["jogador", "oponente"],
+    ) -> None:
+        cor_contorno = self.cores_equipe[equipe]
+        raio = max(1, round(retangulo.width * 0.025))
+        margem = max(4, round(retangulo.width * 0.08))
+        espessura = max(2, round(retangulo.width * 0.012))
+
+        pygame.draw.rect(
+            tela,
+            (80, 91, 121),
+            retangulo,
+            border_radius=raio,
+        )
+        pygame.draw.rect(
+            tela,
+            cor_contorno,
+            retangulo,
+            espessura,
+            border_radius=raio,
+        )
+
+        x_esquerda = retangulo.x + margem
+        x_direita = retangulo.right - margem
+        self.texto.desenhar(
+            tela,
+            carta.nomeDaCarta,
+            retangulo.centerx,
+            retangulo.y + retangulo.height * 0.08,
+            alinhamento="centro",
+        )
+        self.texto.desenhar(
+            tela,
+            f"ATK {carta.ataque}",
+            x_esquerda,
+            retangulo.y + retangulo.height * 0.35,
+        )
+        self.texto.desenhar(
+            tela,
+            f"HP {carta.hp_atual}",
+            x_direita,
+            retangulo.y + retangulo.height * 0.35,
+            alinhamento="direita",
+        )
+        self.texto.desenhar(
+            tela,
+            f"MOV {carta.movimento}",
+            x_esquerda,
+            retangulo.y + retangulo.height * 0.53,
+        )
+        self.texto.desenhar(
+            tela,
+            f"DEF {carta.defesa}",
+            x_direita,
+            retangulo.y + retangulo.height * 0.53,
+            alinhamento="direita",
+        )
 
 
 class ComponenteRecursos:
@@ -343,6 +421,16 @@ class ComponenteMapa:
         )
         borda = max(1, round(tamanho_tela[0] * 0.001))
         margem = round(tamanho_tela[0] * 0.004)
+        contorno_celula_vazia = pygame.Surface(
+            (tamanho_celula, tamanho_celula),
+            pygame.SRCALPHA,
+        )
+        pygame.draw.rect(
+            contorno_celula_vazia,
+            (85, 111, 85, 191),
+            contorno_celula_vazia.get_rect(),
+            borda,
+        )
 
         for linha in range(linha_inicial, linha_final):
             for coluna in range(coluna_inicial, coluna_final):
@@ -351,31 +439,36 @@ class ComponenteMapa:
                 retangulo = pygame.Rect(x, y, tamanho_celula, tamanho_celula)
                 if celulas_validas is not None and (linha, coluna) in celulas_validas:
                     pygame.draw.rect(tela, (113, 145, 105), retangulo)
-                pygame.draw.rect(tela, (85, 111, 85), retangulo, borda)
-                self.texto.desenhar(
-                    tela,
-                    f"{coluna + 1},{linha + 1}",
-                    x + margem,
-                    y + margem,
-                    True,
-                )
                 carta = mapa.grid_cartas[linha * colunas + coluna]
+                if carta:
+                    pygame.draw.rect(tela, (85, 111, 85), retangulo, borda)
+                else:
+                    tela.blit(contorno_celula_vazia, retangulo.topleft)
                 if isinstance(carta, invocação):
-                    dados_carta = (
+                    self.texto.desenhar(
+                        tela,
                         carta.nomeDaCarta,
-                        f"HP {carta.hp_atual}",
-                        f"Ataque {carta.ataque}",
-                        f"Defesa {carta.defesa}",
-                        f"Movimento {carta.movimento}",
+                        x + tamanho_celula / 2,
+                        y + margem,
+                        True,
+                        alinhamento="centro",
                     )
-                    for indice, dado in enumerate(dados_carta):
-                        self.texto.desenhar(
-                            tela,
-                            dado,
-                            x + margem,
-                            y + tamanho_celula * (0.2 + indice * 0.14),
-                            True,
-                        )
+                    y_atributos = y + tamanho_celula * 0.55
+                    self.texto.desenhar(
+                        tela,
+                        f"ATK {carta.ataque}",
+                        x + margem,
+                        y_atributos,
+                        True,
+                    )
+                    self.texto.desenhar(
+                        tela,
+                        f"HP {carta.hp_atual}",
+                        x + tamanho_celula - margem,
+                        y_atributos,
+                        True,
+                        alinhamento="direita",
+                    )
                 if (
                     celula_selecionada is not None
                     and celula_selecionada.linha == linha
